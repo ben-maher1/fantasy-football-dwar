@@ -269,6 +269,15 @@ VARIANTS: dict[str, dict] = {
     # hot rookies' forecasts barely moved. Not kept. Hot (8.5+ PPG after 5-9
     # games) mid-round rookies were under-forecast next season in p14 (+3.3)
     # and p17 (+2.0) but not dev (-0.6), and 6-8.5 starters just as much.
+    # ben, 2026-11-28: rookie prior center quadratic in log pick for WR and
+    # TE, as for RBs (rookie_pick_quad; replaces the first-round step).
+    "wr_quad": {"game_steps": (POSITION,), "game_mode": "form", "qb_drift": (POSITION,), "sampler": {"draws": 3500},
+                "fade_qb": True, "young_steps": (POSITION,), "horizon": 5, "discount": 0.8,
+                "rookie_pick_quad": (POSITION,)},
+    "te_base5": {"game_steps": (), "qb_drift": (), "young_steps": (), "sampler": {"draws": 3500},
+                 "horizon": 5, "discount": 0.8},
+    "te_quad": {"game_steps": (), "qb_drift": (), "young_steps": (), "sampler": {"draws": 3500},
+                "horizon": 5, "discount": 0.8, "rookie_pick_quad": (POSITION,)},
     "plateau": {"game_steps": (POSITION,), "game_mode": "form", "qb_drift": (POSITION,), "sampler": {"draws": 3500},
                 "fade_qb": True, "young_steps": (POSITION,), "age_curve": {POSITION: "plateau"}},
     "agetalent": {"game_steps": (POSITION,), "game_mode": "form", "qb_drift": (POSITION,), "sampler": {"draws": 3500},
@@ -277,6 +286,11 @@ VARIANTS: dict[str, dict] = {
               "fade_qb": True, "age_curve": {POSITION: "cubic"}},
 }
 
+
+# Five seasons from draft day = the rookie season + 4 more (horizon 4), so
+# the 2021 class is scored too (ben, 2026-11-28). Same fits; step-through only.
+for _n in ("young5", "wr_quad", "te_base5", "te_quad"):
+    VARIANTS[f"{_n}_h4"] = VARIANTS[_n] | {"horizon": 4, "reuse_fit": {p: _n for p in PERIODS}}
 
 # All eight tied the current model in every period. In the current model's
 # rookie forecast errors, early declare and age-adjusted yards per team pass
@@ -360,6 +374,87 @@ def run(name: str, period: str = "dev", seed: int = 0) -> Path:
     rows.write_parquet(path)
     return path
 
+
+# Held-out draft classes (ben, 2026-11-28): instead of fitting only on the
+# seasons before a test window, hold out whole draft classes. Their players
+# are removed from the fit entirely (every season, so none of their careers
+# leaks in); the fit uses everyone else over FOLD_FIRST-2025; the held-out
+# rookies are then forecast from their first game on. Every class 2011-2021
+# is scored once, on five seasons from draft day (rookie year + 4).
+FOLD_FIRST = 2011
+FOLDS = {"c11": (2011, 2014), "c15": (2015, 2018), "c19": (2019, 2021)}
+
+
+def _class_year(static: pl.DataFrame) -> pl.Expr:
+    return pl.coalesce(pl.col("draft_year"), pl.col("first_season"))
+
+
+def held_out_ids(tables, fold: str) -> set[str]:
+    lo, hi = FOLDS[fold]
+    st = tables.player_static.filter(pl.col("position") == POSITION).with_columns(cls=_class_year(tables.player_static))
+    return set(st.filter(pl.col("cls").is_between(lo, hi))["player_id"].to_list())
+
+
+def _drop_players(tables, ids: set[str]):
+    from dwar.features.player_tables import PlayerTables
+
+    keep = lambda df: df.filter(~pl.col("player_id").is_in(list(ids)))
+    return PlayerTables(as_of=tables.as_of, player_weeks=keep(tables.player_weeks),
+                        player_seasons=keep(tables.player_seasons), player_static=keep(tables.player_static))
+
+
+def run_fold(name: str, fold: str, seed: int = 0) -> Path:
+    """Variant `name` on one held-out-classes fold; forecasts for the held-out
+    players only, scored with horizon 4 (five seasons) at DISCOUNT."""
+    import dwar.validate.stepthrough as ST
+
+    base = load_model_config()
+    v = dict(VARIANTS[name])
+    fade = v.pop("fade_qb", False)
+    v.pop("reuse_fit", None)
+    particles = v.pop("particles", PARTICLES)
+    v.pop("horizon", None)
+    discount = v.pop("discount", DISCOUNT)
+    if "sampler" in v:
+        v["sampler"] = base.sampler.model_copy(update=v["sampler"])
+    cfg = base.model_copy(update={"first_season": FOLD_FIRST, "positions": (POSITION,),
+                                  "first_season_by_position": {POSITION: FOLD_FIRST}} | v)
+    out = root(name, fold)
+    out.mkdir(parents=True, exist_ok=True)
+    all_tables = _tables(OUTCOMES_AS_OF)
+    ids = held_out_ids(all_tables, fold)
+    d = position_data(_drop_players(all_tables, ids), POSITION, cfg)
+    assert not ids & set(d.player_ids), "held-out players leaked into the fit"
+    nc = out / "fit.nc"
+    if nc.exists():
+        posterior = xr.open_datatree(nc)
+    else:
+        start = time.perf_counter()
+        posterior = sample(d, cfg)
+        runtime = time.perf_counter() - start
+        diag = check_fit(posterior, cfg.diagnostics)
+        (out / "diagnostics.json").write_text(json.dumps(diag.to_dict() | {"runtime_s": round(runtime, 1)}, indent=2, default=str))
+        posterior.to_netcdf(nc)
+        log.info("%s %s fit: passed=%s runtime %.0fs %s", name, fold, diag.passed, runtime, diag.failures)
+    total = posterior["posterior"].sizes["chain"] * posterior["posterior"].sizes["draw"]
+    draws = np.random.default_rng(seed).choice(total, N_SETTINGS, replace=False)
+    settings = Settings.from_posterior(d, posterior, cfg.likelihood_for(POSITION), np.sort(draws), fade_qb=fade,
+                                       bump_first=cfg.season_bump_first)
+    full = build_model_data(all_tables, POSITION, FOLD_FIRST, min_plays=cfg.min_plays.get(POSITION, 0),
+                            unplayed_rookies=False, reference_players=d.player_ids)
+    every = ST.players
+    ST.players = lambda dd: [p for p in every(dd) if p.player_id in ids]
+    try:
+        lo, hi = FOLDS[fold]
+        rows = step_through(settings, full, tuple(range(lo, hi + 1)), LAST_SEASON, seed=cfg.seed, m=particles,
+                            horizon=4, discount=discount)
+    finally:
+        ST.players = every
+    rows = rows.filter(pl.col("career_year") == 1)
+    path = out / "forecasts.parquet"
+    rows.write_parquet(path)
+    log.info("%s %s: %d held-out players, %d rows", name, fold, len(ids), rows.height)
+    return path
 
 def _points(d, seasons: tuple[int, ...], last_season: int) -> pl.DataFrame:
     """Forecast points like `step_through`'s with plain features: draft slot,
@@ -539,7 +634,9 @@ if __name__ == "__main__":
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s")
     cmd = sys.argv[1]
     period = sys.argv[4] if cmd == "compare" and len(sys.argv) > 4 else (sys.argv[3] if cmd == "run" and len(sys.argv) > 3 else "dev")
-    if cmd == "run":
+    if cmd == "fold":
+        print(run_fold(sys.argv[2], sys.argv[3]))
+    elif cmd == "run":
         print(history_baseline() if sys.argv[2] == "history" else run(sys.argv[2], period))
     elif cmd == "compare":
         res = compare(sys.argv[2], sys.argv[3], period)
