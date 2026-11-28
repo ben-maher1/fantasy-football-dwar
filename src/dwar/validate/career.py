@@ -257,6 +257,13 @@ VARIANTS: dict[str, dict] = {
     "prospect": {"game_steps": (POSITION,), "game_mode": "form", "qb_drift": (POSITION,), "sampler": {"draws": 3500},
                  "fade_qb": True, "young_steps": (POSITION,), "horizon": 5, "discount": 0.8,
                  "prospect": {POSITION: PROSPECT_METRICS}},
+    # Hot-starting mid-round rookie WRs were under-forecast (Douglas check,
+    # 2026-11-28: 8.5+ PPG after 7 games beat the next-season forecast by
+    # 2.9). rookie_t: Student-t rookie prior on top of young5 (plan "fix
+    # hot-starting rookie WR forecasts", ben approved 2026-11-28).
+    "wr_rookie_t": {"game_steps": (POSITION,), "game_mode": "form", "qb_drift": (POSITION,), "sampler": {"draws": 3500},
+                    "fade_qb": True, "young_steps": (POSITION,), "horizon": 5, "discount": 0.8,
+                    "rookie_t": (POSITION,)},
     "plateau": {"game_steps": (POSITION,), "game_mode": "form", "qb_drift": (POSITION,), "sampler": {"draws": 3500},
                 "fade_qb": True, "young_steps": (POSITION,), "age_curve": {POSITION: "plateau"}},
     "agetalent": {"game_steps": (POSITION,), "game_mode": "form", "qb_drift": (POSITION,), "sampler": {"draws": 3500},

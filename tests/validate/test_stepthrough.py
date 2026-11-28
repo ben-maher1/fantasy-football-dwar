@@ -89,3 +89,24 @@ def test_early_noise_flattens_early_games_only(sim):
     # A first game separates near from far particles less than a veteran game does.
     assert spread(s, 0.0) < spread(base, 0.0)
     assert spread(s, 200.0) == pytest.approx(spread(base, 200.0), rel=1e-6)
+
+
+def test_rookie_t_gives_rookie_starts_heavier_tails(sim):
+    """rookie_t (ben, 2026-11-28): a rookie's starting particles are Student-t
+    around his draft-slot mean, with more far-out starts than the Normal at
+    the same scale; veterans' starts are unchanged."""
+    from dataclasses import replace
+
+    from dwar.validate.stepthrough import Filter, players
+
+    base = true_settings(sim.data, False)
+    heavy = replace(base, nu_rookie=np.full(S, 3.0))
+    rookie = next(p for p in players(sim.data) if not p.pre_window)
+    a = Filter(base, rookie, 2000, np.random.default_rng(0)).x
+    b = Filter(heavy, rookie, 2000, np.random.default_rng(0)).x
+    za, zb = (a - np.median(a)) / base.sigma_rookie[0], (b - np.median(b)) / base.sigma_rookie[0]
+    assert (np.abs(zb) > 3).mean() > 3 * (np.abs(za) > 3).mean()
+    vets = [p for p in players(sim.data) if p.pre_window]
+    if vets:
+        assert np.allclose(Filter(base, vets[0], 50, np.random.default_rng(1)).x,
+                           Filter(heavy, vets[0], 50, np.random.default_rng(1)).x)

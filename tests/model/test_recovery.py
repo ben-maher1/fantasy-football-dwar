@@ -241,3 +241,18 @@ def test_rookie_pick_quad_recovered(tmp_path):
     assert "alpha_round1" not in result.posterior["posterior"]
     lo, hi = interval(result.posterior, "alpha_pick2", 0.5, 99.5)
     assert lo < -0.3 < hi, (lo, hi)
+
+
+def test_rookie_t_fits_and_reaches_the_filter(tmp_path):
+    """The Student-t rookie prior (rookie_t, ben 2026-11-28) fits simulated
+    receivers cleanly and hands nu_rookie to the step-through settings."""
+    from dwar.validate.stepthrough import Settings
+
+    sim = simulate(n_players=200, seed=29)
+    cfg = core_config().model_copy(update={"rookie_t": ("WR",)})
+    result = fit(sim.data, cfg, tmp_path)
+    assert result.diagnostics.passed, result.diagnostics.failures
+    nu = np.asarray(result.posterior["posterior"]["nu_rookie"].values).ravel()
+    assert nu.min() > 0
+    s = Settings.from_posterior(sim.data, result.posterior, "sqrt_hurdle", np.arange(10))
+    assert s.nu_rookie is not None and len(s.nu_rookie) == 10

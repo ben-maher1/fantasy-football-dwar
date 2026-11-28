@@ -99,6 +99,7 @@ class Settings:
     lam_noise: np.ndarray | None = None     # early games' extra weekly noise (early_noise); None = off
     sd_pick: np.ndarray | None = None       # rookie prior spread by draft capital (pick_sd); None = off
     sd_undrafted: np.ndarray | None = None
+    nu_rookie: np.ndarray | None = None     # Student-t rookie prior's degrees of freedom (rookie_t); None = Normal
     exit_rate: float = 0.0                  # chance a game is an injury exit (games left out of the fit)
     exit_points: np.ndarray | None = None   # points in past injury-exit games, drawn for simulated exits
     age_curve: str = "quadratic"            # "plateau": beta1-3 are age_rise/fall/fall2; "talent": peak shifts
@@ -210,6 +211,7 @@ class Settings:
             lam_noise=take("lam_noise") if "lam_noise" in post else None,
             sd_pick=take("sd_pick") if "sd_pick" in post else None,
             sd_undrafted=take("sd_undrafted") if "sd_pick" in post else None,
+            nu_rookie=take("nu_rookie") if "nu_rookie" in post else None,
             rho_bump=take("rho_bump") if "rho_bump" in post else None,
             sigma_bump=take("sigma_bump") if "rho_bump" in post else None,
             sigma_fluke=take("sigma_fluke") if "sigma_fluke" in post else None,
@@ -328,7 +330,11 @@ class Filter:
             sd = s.sigma_rookie
             if s.sd_pick is not None:
                 sd = sd * np.exp(s.sd_pick * pl_.pick_z + s.sd_undrafted * pl_.undrafted)
-        start = mean[self.draw] + sd[self.draw] * rng.standard_normal(len(self.draw))
+        if s.nu_rookie is not None and not pl_.pre_window:
+            dev = rng.standard_t(s.nu_rookie[self.draw])
+        else:
+            dev = rng.standard_normal(len(self.draw))
+        start = mean[self.draw] + sd[self.draw] * dev
         # x: latent talent before the season's age and growth effects; the
         # first season's latent is `start` (the model's convention).
         self.shift = _talent_shift(s, start, pl_.age_c[0], self.draw)

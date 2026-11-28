@@ -311,6 +311,7 @@ def build_talent_model(
     season_bump: bool = False, season_bump_first: bool = True, rookie_fluke: bool = False,
     usage: bool = False, early_noise: bool = False, pick_sd: bool = False,
     curve_k: float | None = None, curve_sd: bool = False, pick_quad: bool = False,
+    rookie_t: bool = False,
     informed: Mapping[str, tuple[float, float]] | None = None,
 ) -> pm.Model:
     """With `round1`, first-round picks get their own step in the rookie
@@ -375,6 +376,13 @@ def build_talent_model(
 
     With `pick_quad` (not with `curve_k`), the draft term adds alpha_pick2 *
     pick_quad_feature(log_pick_z): a quadratic in log pick (ben, 2026-11-16).
+
+    With `rookie_t`, a rookie's deviation from his draft-slot mean is
+    Student-t with learned degrees of freedom (nu_rookie) instead of Normal:
+    most mid-round picks are near their slot but a few are far above it, so a
+    strong start is shrunk less than a bell curve would (ben, 2026-11-28,
+    plan "fix hot-starting rookie WR forecasts"). Large nu_rookie means the
+    data prefer the Normal.
 
     `informed` maps parameter names (rookie-prior and age-curve terms) to
     (mean, sd): those parameters get Normal(mean, sd) priors in place of the
@@ -463,7 +471,11 @@ def build_talent_model(
         rookies = np.flatnonzero(d.pre_window == 0)
         start = pt.zeros(d.n_players)
         if len(rookies):
-            rookie_z = pm.Normal("rookie_z", 0.0, 1.0, shape=len(rookies))
+            if rookie_t:
+                nu_rookie = pm.Gamma("nu_rookie", 2.0, 0.1)
+                rookie_z = pm.StudentT("rookie_z", nu=nu_rookie, mu=0.0, sigma=1.0, shape=len(rookies))
+            else:
+                rookie_z = pm.Normal("rookie_z", 0.0, 1.0, shape=len(rookies))
             rookie_sd = sigma_rookie
             if pick_sd:
                 sd_pick = normal("sd_pick", 0.0, 0.5)
