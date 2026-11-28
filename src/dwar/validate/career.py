@@ -264,6 +264,11 @@ VARIANTS: dict[str, dict] = {
     "wr_rookie_t": {"game_steps": (POSITION,), "game_mode": "form", "qb_drift": (POSITION,), "sampler": {"draws": 3500},
                     "fade_qb": True, "young_steps": (POSITION,), "horizon": 5, "discount": 0.8,
                     "rookie_t": (POSITION,)},
+    # Result (2026-11-28): ties young5 in all three periods (discounted log
+    # -0.001 dev, +0.001 p17, -0.000 p14); nu_rookie ~17-21 (near Normal), and
+    # hot rookies' forecasts barely moved. Not kept. Hot (8.5+ PPG after 5-9
+    # games) mid-round rookies were under-forecast next season in p14 (+3.3)
+    # and p17 (+2.0) but not dev (-0.6), and 6-8.5 starters just as much.
     "plateau": {"game_steps": (POSITION,), "game_mode": "form", "qb_drift": (POSITION,), "sampler": {"draws": 3500},
                 "fade_qb": True, "young_steps": (POSITION,), "age_curve": {POSITION: "plateau"}},
     "agetalent": {"game_steps": (POSITION,), "game_mode": "form", "qb_drift": (POSITION,), "sampler": {"draws": 3500},
