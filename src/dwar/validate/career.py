@@ -292,6 +292,9 @@ VARIANTS: dict[str, dict] = {
 for _n in ("young5", "wr_quad", "te_base5", "te_quad"):
     VARIANTS[f"{_n}_h4"] = VARIANTS[_n] | {"horizon": 4, "reuse_fit": {p: _n for p in PERIODS}}
 
+# young5's c15 fold fit just missed R-hat (1.016 at beta1): the same model with more draws.
+VARIANTS["young5_d5"] = VARIANTS["young5"] | {"draws_by_position": {"WR": 6000}}  # draws_by_position overrides sampler.draws
+
 # All eight tied the current model in every period. In the current model's
 # rookie forecast errors, early declare and age-adjusted yards per team pass
 # attempt had the steadiest slopes (+0.3-0.8 PPG per SD in 2014-16, 2017-19
