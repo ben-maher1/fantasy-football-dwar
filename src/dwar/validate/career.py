@@ -295,6 +295,11 @@ for _n in ("young5", "wr_quad", "te_base5", "te_quad"):
 # young5's c15 fold fit just missed R-hat (1.016 at beta1): the same model with more draws.
 VARIANTS["young5_d5"] = VARIANTS["young5"] | {"draws_by_position": {"WR": 6000}}  # draws_by_position overrides sampler.draws
 
+# Player-specific weekly spread (plan "player-specific weekly spread for WRs",
+# ben approved 2026-11-30): forward windows vs young5, held-out class folds vs wr_quad.
+VARIANTS["wr_spread"] = VARIANTS["young5"] | {"player_spread": (POSITION,), "rookie_pick_quad": ("RB",)}  # young5 fits predate the WR quadratic: keep the WR line
+VARIANTS["wr_quad_spread"] = VARIANTS["wr_quad"] | {"player_spread": (POSITION,)}
+
 # All eight tied the current model in every period. In the current model's
 # rookie forecast errors, early declare and age-adjusted yards per team pass
 # attempt had the steadiest slopes (+0.3-0.8 PPG per SD in 2014-16, 2017-19

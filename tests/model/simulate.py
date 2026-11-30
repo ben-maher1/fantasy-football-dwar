@@ -80,6 +80,7 @@ class Simulated:
     usage: bool = False
     game_steps: bool = False
     form: bool = False
+    log_spread: np.ndarray | None = None  # true log weekly-spread factor per player (spread=)
 
     @property
     def scale(self) -> str:
@@ -118,6 +119,7 @@ def simulate(
     form: bool = False,
     curve_k: float | None = None,
     pick_quad: float | None = None,
+    spread: float | None = None,
 ) -> Simulated:
     """`season_effect`, if given, adds one season covariate with that true
     coefficient, to test the covariate slot. `range_effect`, if given, adds
@@ -214,7 +216,9 @@ def simulate(
         latent_opp = latent
         latent = latent + (u["sigma_eff"] * rng.normal(size=d0.n_players))[d0.ps_player]
     center = link(latent, likelihood, lib=np)
-    talent = talent_from_center(likelihood, center, LIKELIHOOD_TRUTH[likelihood])
+    lk = dict(LIKELIHOOD_TRUTH[likelihood])
+    log_spread = spread * rng.normal(size=d0.n_players) if spread is not None else np.zeros(d0.n_players)
+    talent = talent_from_center(likelihood, center, lk | {"sigma": lk["sigma"] * np.exp(log_spread)[d0.ps_player]})
 
     keys = d0.ps_keys.select("player_id", "season")
     n = weeks_per_season
@@ -247,7 +251,8 @@ def simulate(
         "player_id": np.repeat(keys["player_id"].to_numpy(), n),
         "season": np.repeat(keys["season"].to_numpy(), n),
         "week": np.tile(np.arange(1, n + 1), keys.height).astype(np.int32),
-        "fpts": simulate_weeks(likelihood, week_center, LIKELIHOOD_TRUTH[likelihood], rng),
+        "fpts": simulate_weeks(likelihood, week_center,
+                               lk | {"sigma": lk["sigma"] * np.repeat(np.exp(log_spread)[d0.ps_player], n)}, rng),
     })
     opportunity = None
     if usage:
@@ -270,5 +275,5 @@ def simulate(
     )
     return Simulated(
         tables=tables, data=data, likelihood=likelihood, talent=talent, realized=realized, usage=usage,
-        game_steps=game_steps, form=form,
+        game_steps=game_steps, form=form, log_spread=log_spread if spread is not None else None,
     )

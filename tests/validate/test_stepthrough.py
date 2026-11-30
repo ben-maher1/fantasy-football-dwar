@@ -110,3 +110,17 @@ def test_rookie_t_gives_rookie_starts_heavier_tails(sim):
     if vets:
         assert np.allclose(Filter(base, vets[0], 50, np.random.default_rng(1)).x,
                            Filter(heavy, vets[0], 50, np.random.default_rng(1)).x)
+
+
+def test_player_spread_filter_calibrated():
+    """With per-player spreads in the data and the true tau_spread, the
+    filter's 90% / 50% ranges still cover about 90% / 50%."""
+    from dataclasses import replace
+
+    sim2 = simulate(n_players=120, game_steps=True, seed=5, spread=0.3)
+    s = replace(true_settings(sim2.data, True), tau_spread=np.full(S, 0.3))
+    out = step_through(s, sim2.data, (2014, 2015, 2016), 2025, seed=1, m=30, r=300)
+    for h in (0, 1):
+        pit = out.filter(pl.col("horizon") == h)["pit"].to_numpy()
+        assert 0.84 <= (np.abs(pit - 0.5) <= 0.45).mean() <= 0.96, h
+        assert 0.42 <= (np.abs(pit - 0.5) <= 0.25).mean() <= 0.58, h

@@ -311,7 +311,7 @@ def build_talent_model(
     season_bump: bool = False, season_bump_first: bool = True, rookie_fluke: bool = False,
     usage: bool = False, early_noise: bool = False, pick_sd: bool = False,
     curve_k: float | None = None, curve_sd: bool = False, pick_quad: bool = False,
-    rookie_t: bool = False,
+    rookie_t: bool = False, player_spread: bool = False,
     informed: Mapping[str, tuple[float, float]] | None = None,
 ) -> pm.Model:
     """With `round1`, first-round picks get their own step in the rookie
@@ -383,6 +383,12 @@ def build_talent_model(
     strong start is shrunk less than a bell curve would (ben, 2026-11-28,
     plan "fix hot-starting rookie WR forecasts"). Large nu_rookie means the
     data prefer the Normal.
+
+    With `player_spread` (hurdle likelihoods), each player's weekly spread
+    is sigma * exp(tau_spread * spread_z[player]), spread_z ~ Normal(0, 1):
+    a boom-or-bust player's spikes are his own spread, not shared noise, and
+    raise his expected points (talent uses his own sigma). Fixed across a
+    career (ben, 2026-11-30, plan "player-specific weekly spread for WRs").
 
     `informed` maps parameter names (rookie-prior and age-curve terms) to
     (mean, sd): those parameters get Normal(mean, sd) priors in place of the
@@ -694,7 +700,13 @@ def build_talent_model(
             h0 = pm.Normal("h0", 1.0, 1.5)
             h1 = pm.HalfNormal("h1", 3.0)  # zero weeks get rarer as talent rises
             loc = pm.Deterministic("loc", center, dims="player_season")
-            params = {"sigma": sigma, "nu": nu, "h0": h0, "h1": h1, "zero_value": d.zero_week_mean}
+            sigma_ps = sigma
+            if player_spread:
+                tau_spread = pm.HalfNormal("tau_spread", 0.3)
+                spread_z = pm.Normal("spread_z", 0.0, 1.0, dims="player")
+                log_spread = tau_spread * spread_z
+                sigma_ps = sigma * pt.exp(log_spread)[d.ps_player]
+            params = {"sigma": sigma_ps, "nu": nu, "h0": h0, "h1": h1, "zero_value": d.zero_week_mean}
             pm.Deterministic("talent", talent_from_center(likelihood, loc, params, pt), dims="player_season")
             pos = d.y > 0
             pm.Bernoulli("scored", p=nonzero_prob(loc_obs, h0, h1), observed=pos.astype(np.int64), dims="obs")
@@ -706,6 +718,8 @@ def build_talent_model(
             if early_noise and d.obs_career_games is not None:
                 lam_noise = pm.Normal("lam_noise", 0.0, 1.0)
                 sigma_obs = sigma * pt.exp(lam_noise * np.exp(-d.obs_career_games[pos] / EARLY_NOISE_GAMES))
+            if player_spread:
+                sigma_obs = sigma_obs * pt.exp(log_spread)[d.ps_player[d.obs_ps[pos]]]
             t = pm.StudentT.dist(nu=nu, mu=loc_obs[pos], sigma=sigma_obs)
             pm.Potential("fpts", pt.sum(pt.logaddexp(pm.logp(t, z), pm.logp(t, -z))))
             if use_opp:

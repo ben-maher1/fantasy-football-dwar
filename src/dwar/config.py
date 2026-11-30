@@ -183,6 +183,7 @@ class ModelConfig(_Frozen):
     early_noise: tuple[str, ...] = ()  # a player's first games get extra weekly noise (model/talent.py lam_noise)
     pick_sd: tuple[str, ...] = ()      # rookie prior spread depends on draft capital (sd_pick, sd_undrafted)
     rookie_t: tuple[str, ...] = ()     # Student-t rookie prior deviations (nu_rookie) instead of Normal
+    player_spread: tuple[str, ...] = ()  # each player's own weekly spread (tau_spread, spread_z)
     # Rookie prior on a curve in raw pick, floor + bump * exp(-(pick - 1) / k),
     # instead of a line in log pick: position -> k in picks (model/talent.py).
     rookie_curve: dict[str, float] = {}

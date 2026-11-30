@@ -256,3 +256,19 @@ def test_rookie_t_fits_and_reaches_the_filter(tmp_path):
     assert nu.min() > 0
     s = Settings.from_posterior(sim.data, result.posterior, "sqrt_hurdle", np.arange(10))
     assert s.nu_rookie is not None and len(s.nu_rookie) == 10
+
+
+def test_player_spread_recovered(tmp_path):
+    """Per-player weekly spread (player_spread, ben 2026-11-30): simulated
+    receivers whose spreads differ by a known log SD; the fit's 99% interval
+    holds it, and players' fitted spread factors track the true ones."""
+    truth = 0.3
+    sim = simulate(n_players=200, seed=31, spread=truth)
+    cfg = core_config().model_copy(update={"player_spread": ("WR",)})
+    result = fit(sim.data, cfg, tmp_path)
+    assert result.diagnostics.passed, result.diagnostics.failures
+    lo, hi = interval(result.posterior, "tau_spread", 0.5, 99.5)
+    assert lo < truth < hi, (lo, hi)
+    post = result.posterior["posterior"]
+    est = (post["tau_spread"] * post["spread_z"]).mean(("chain", "draw")).values
+    assert np.corrcoef(est, sim.log_spread)[0, 1] > 0.5

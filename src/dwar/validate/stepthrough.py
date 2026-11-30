@@ -100,6 +100,7 @@ class Settings:
     sd_pick: np.ndarray | None = None       # rookie prior spread by draft capital (pick_sd); None = off
     sd_undrafted: np.ndarray | None = None
     nu_rookie: np.ndarray | None = None     # Student-t rookie prior's degrees of freedom (rookie_t); None = Normal
+    tau_spread: np.ndarray | None = None    # SD of players' log weekly-spread factors (player_spread); None = one spread
     exit_rate: float = 0.0                  # chance a game is an injury exit (games left out of the fit)
     exit_points: np.ndarray | None = None   # points in past injury-exit games, drawn for simulated exits
     age_curve: str = "quadratic"            # "plateau": beta1-3 are age_rise/fall/fall2; "talent": peak shifts
@@ -212,6 +213,7 @@ class Settings:
             sd_pick=take("sd_pick") if "sd_pick" in post else None,
             sd_undrafted=take("sd_undrafted") if "sd_pick" in post else None,
             nu_rookie=take("nu_rookie") if "nu_rookie" in post else None,
+            tau_spread=take("tau_spread") if "tau_spread" in post else None,
             rho_bump=take("rho_bump") if "rho_bump" in post else None,
             sigma_bump=take("sigma_bump") if "rho_bump" in post else None,
             sigma_fluke=take("sigma_fluke") if "sigma_fluke" in post else None,
@@ -250,7 +252,8 @@ def _growth(s: Settings, cy: int, pick_z: float) -> np.ndarray:
     return s.growth @ ind + s.growth_pick @ (ind * pick_z)
 
 
-def _loglik(s: Settings, latent: np.ndarray, y: float, draw: np.ndarray, career_games: float = np.inf) -> np.ndarray:
+def _loglik(s: Settings, latent: np.ndarray, y: float, draw: np.ndarray, career_games: float = np.inf,
+            spread: np.ndarray | None = None) -> np.ndarray:
     """Log density of one week's points for each particle (constant terms
     dropped); `career_games` before this game sets early_noise's widening."""
     loc = link(latent, s.likelihood, lib=np)
@@ -261,6 +264,8 @@ def _loglik(s: Settings, latent: np.ndarray, y: float, draw: np.ndarray, career_
     sig, nu = s.sigma[draw], s.nu[draw]
     if s.lam_noise is not None:
         sig = sig * np.exp(s.lam_noise[draw] * np.exp(-career_games / EARLY_NOISE_GAMES))
+    if spread is not None:
+        sig = sig * np.exp(spread)
     dens = student_t.pdf(z, nu, loc, sig) + student_t.pdf(-z, nu, loc, sig)
     return np.log(p) + np.log(np.maximum(dens, 1e-300))
 
@@ -342,6 +347,11 @@ class Filter:
         self.dev = np.zeros(len(self.draw))  # in-season form ("form" mode); resets each season
         self.bump = s.bump_start(self.draw, rng)  # this season's passing bump (season_bump)
         self.in_first = True                      # still in the player's first season
+        # player_spread: each particle carries the player's log spread factor,
+        # fixed across his career, from its prior; games reweight it.
+        self.spread = (s.tau_spread[self.draw] * rng.standard_normal(len(self.draw))
+                       if s.tau_spread is not None else None)
+        self.sampled_spread: np.ndarray | None = None
         self.fluke = (s.sigma_fluke[self.draw] * rng.standard_normal(len(self.draw))
                       if s.sigma_fluke is not None and not pl_.pre_window else np.zeros(len(self.draw)))
         self.logw = np.zeros(len(self.draw))
@@ -369,7 +379,7 @@ class Filter:
 
     def update(self, j: int, y: float, k: int = 0) -> None:
         self.logw = self.logw + _loglik(self.s, self.x + self.bump + self.fluke + self.dev + self.season_shift(j)
-                                        + self.usage_shift(j, k), y, self.draw, self._career_games(j, k))
+                                        + self.usage_shift(j, k), y, self.draw, self._career_games(j, k), self.spread)
         w = self.logw.reshape(self.s.n, self.m)
         w = np.exp(w - w.max(axis=1, keepdims=True))
         w = w / w.sum(axis=1, keepdims=True)
@@ -381,6 +391,8 @@ class Filter:
             idx = np.minimum(idx, self.m - 1) + np.arange(self.s.n)[:, None] * self.m
             self.x, self.dev, self.bump = self.x[idx.ravel()], self.dev[idx.ravel()], self.bump[idx.ravel()]
             self.fluke = self.fluke[idx.ravel()]
+            if self.spread is not None:
+                self.spread = self.spread[idx.ravel()]
             if self.shift is not None:
                 self.shift = self.shift[idx.ravel()]
             self.logw = np.zeros(len(self.x))
@@ -400,6 +412,7 @@ class Filter:
         pick = np.minimum((cum < self.rng.random(r)[:, None]).sum(axis=1), self.m - 1)
         idx = groups * self.m + pick
         shift = None if self.shift is None else self.shift[idx]
+        self.sampled_spread = None if self.spread is None else self.spread[idx]
         # The rookie fluke rides on the bump slot: both are this season's
         # non-lasting part (only one is on in any fit).
         return self.x[idx].copy(), self.dev[idx].copy(), self.draw[idx], shift, self.bump[idx] + self.fluke[idx]
@@ -436,7 +449,8 @@ def _simulate_ahead(f: Filter, j: int, done: int, horizon_games: list[int], rng:
     per stretch, (r, games) weekly points or None when the stretch has no games."""
     s, p = f.s, f.p
     x, dev, draw, ashift, bump = f.sample(r)
-    params = {"sigma": s.sigma[draw][:, None], "nu": s.nu[draw][:, None], "h0": s.h0[draw][:, None],
+    sig = s.sigma[draw] if f.sampled_spread is None else s.sigma[draw] * np.exp(f.sampled_spread)
+    params = {"sigma": sig[:, None], "nu": s.nu[draw][:, None], "h0": s.h0[draw][:, None],
               "h1": s.h1[draw][:, None], "zero_value": s.zero_value}
     out: list[np.ndarray | None] = []
     cg = float(p.career_games[j][done]) if done < len(p.career_games[j]) else float(p.career_games[j][-1] + 1)
