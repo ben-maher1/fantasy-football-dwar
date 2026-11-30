@@ -299,6 +299,11 @@ VARIANTS["young5_d5"] = VARIANTS["young5"] | {"draws_by_position": {"WR": 6000}}
 # ben approved 2026-11-30): forward windows vs young5, held-out class folds vs wr_quad.
 VARIANTS["wr_spread"] = VARIANTS["young5"] | {"player_spread": (POSITION,), "rookie_pick_quad": ("RB",)}  # young5 fits predate the WR quadratic: keep the WR line
 VARIANTS["wr_quad_spread"] = VARIANTS["wr_quad"] | {"player_spread": (POSITION,)}
+# Result (2026-11-30): players' spreads differ little (tau_spread 0.07-0.10,
+# about +-9%); forward windows tie or slightly worse (discounted log -0.001
+# dev, +0.000 p17, -0.005 p14); the big-week gap is unchanged (veterans with
+# 0 / 2+ big weeks -1.07 / +0.48 vs -1.08 / +0.51). The c11 fold fit missed
+# R-hat (1.013); folds stopped there. Not kept.
 
 # All eight tied the current model in every period. In the current model's
 # rookie forecast errors, early declare and age-adjusted yards per team pass
