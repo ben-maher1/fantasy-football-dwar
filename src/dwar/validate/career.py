@@ -310,6 +310,12 @@ VARIANTS["wr_quad_spread"] = VARIANTS["wr_quad"] | {"player_spread": (POSITION,)
 # its air-yards share. On young5 with the WR line, vs young5.
 VARIANTS["wr_bigdrift"] = VARIANTS["young5"] | {"feat_drift": {POSITION: ("big", "big_rookie")}, "rookie_pick_quad": ("RB",)}
 VARIANTS["wr_bigair_drift"] = VARIANTS["young5"] | {"feat_drift": {POSITION: ("big", "big_rookie", "air")}, "rookie_pick_quad": ("RB",)}
+# Result (2026-12-01, all 6 fits pass): the fit's big-week drift comes out
+# NEGATIVE (-0.25 to -0.30, rookie extra ~0 +- 0.8), air-yards drift too
+# (-0.15 to -0.50). bigdrift vs young5, five-year value: log +0.009 dev /
+# +0.009 p17 / +0.018 p14, MAE -0.2 / -0.5 / +2.1 (mixed); the big-week gap
+# WIDENS (veterans 0 / 2+ big weeks -1.19 / +0.73 vs -1.08 / +0.51).
+# bigair_drift is worse than bigdrift on dev and p17. Neither kept.
 
 # All eight tied the current model in every period. In the current model's
 # rookie forecast errors, early declare and age-adjusted yards per team pass
