@@ -35,6 +35,7 @@ from dwar.features.scoring import needs_long_plays
 from dwar.config import (
     load_format,
     load_model_config,
+    load_out_weeks,
     load_scoring,
     load_value_config,
     uses_situation,
@@ -160,18 +161,43 @@ def build_context(as_of: date, format_name: str) -> Context:
     if cfg.matchups is not None:
         week_mult = matchup_weeks(tables.player_weeks, snap.schedules, inputs.clock.current,
                                   [ids[i] for i in keep], list(np.array(pos, object)[keep]), cfg.matchups)
+    talent, share = talent[:, keep], share[:, keep]
+    if week_mult is not None:
+        known_out_weeks(week_mult, share, [ids[i] for i in keep], [nfl[i] for i in keep],
+                        load_out_weeks(inputs.clock.current, as_of), inputs.out_games, inputs.clock)
     links = None
     if cfg.links is not None:
         links = link_inputs(snap.schedules, inputs.clock.current, [nfl[i] for i in keep], cfg.links)
     return Context(
         week_mult=week_mult, links=links,
         season0=inputs.clock.current, player_id=[ids[i] for i in keep], position=np.array(pos, object)[keep],
-        talent=talent[:, keep], share=share[:, keep], rookies=rookies,
+        talent=talent, share=share, rookies=rookies,
         waiver={p: float(np.mean(v)) for p, v in inputs.replacement.items()},
         params={p: {**{n: np.asarray(v) for n, v in d.params.items()}} | {"zero_value": d.zero_value}
                 for p, d in inputs.draws.items()},
         likelihood={p: for_position(model_cfg.likelihoods(), p) for p in inputs.draws},
     )
+
+
+def known_out_weeks(week_mult: dict[int, np.ndarray], share: np.ndarray, ids: list[str], teams: list[str | None],
+                    out_weeks: dict[str, tuple[int, ...]], out_games: dict[str, int], clock) -> None:
+    """Players known to miss given weeks (config/out_for_season.yaml `weeks`):
+    zero those weeks in the league sim, in place, and undo the value layer's
+    spread of the missed games over the rest of the season (the season-0
+    share), so he plays as usual in the other weeks."""
+    ix = {pid: k for k, pid in enumerate(ids)}
+    for pid, wks in out_weeks.items():
+        k = ix.get(pid)
+        if k is None:
+            continue
+        left = clock.remaining.get(teams[k], clock.remaining_default)
+        n = out_games.get(pid, 0)
+        if n and left > n:
+            share[:, k, 0] = np.clip(share[:, k, 0] * left / (left - n), 0.0, 1.0)
+        for w in wks:
+            if w in week_mult:
+                week_mult[w] = week_mult[w].copy()
+                week_mult[w][k] = 0.0
 
 
 def link_inputs(schedules: pl.DataFrame, season: int, teams: list[str | None], settings) -> LinkInputs:
