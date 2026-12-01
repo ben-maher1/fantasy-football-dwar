@@ -22,7 +22,7 @@ from datetime import date
 import numpy as np
 import polars as pl
 
-from dwar.config import LeagueFormat, ValueConfig, load_out_for_season
+from dwar.config import LeagueFormat, ValueConfig, load_out_for_season, load_out_weeks
 from dwar.features.injuries import GROUPS as INJURY_GROUPS
 from dwar.features.player_tables import PlayerTables
 from dwar.features.situation import Covariates
@@ -170,6 +170,9 @@ class ValueInputs:
     start: dict[str, tuple[np.ndarray, np.ndarray]] | None = None
     p_play: dict[str, float] | None = None
     out_for_season: frozenset[str] = frozenset()  # known to miss the rest of this season (config/out_for_season.yaml)
+    # Known to miss some of this season's remaining games (entries with `weeks`):
+    # player id -> number of his team's remaining games in those weeks.
+    out_games: dict[str, int] = field(default_factory=dict)
     # With `cfg.with_without`: per position, loss per game played by talent
     # (replacement.marginal_points), used instead of (talent - waiver) x lineup share.
     marginal: dict[str, tuple[np.ndarray, np.ndarray]] | None = None
@@ -417,8 +420,30 @@ def value_inputs(
         marginal = marginal_points(pools, dict(fmt.lineup), fmt.teams, dict(fmt.roster.by_position), play, waiver,
                                    np.random.default_rng(rng.integers(2**32)), random_deal=cfg.random_deal)
     out = load_out_for_season(clock.current, news_as_of or tables.as_of)
+    out_games = out_games_left(
+        load_out_weeks(clock.current, news_as_of or tables.as_of), schedules, clock.current, tables.as_of,
+        dict(tables.player_static.select("player_id", "team").iter_rows()),
+    )
     return ValueInputs(clock, draws, replacement, sigma, availability, short, situation, injury, start, p_play, out,
-                       marginal)
+                       marginal, out_games)
+
+
+def out_games_left(
+    out_weeks: Mapping[str, tuple[int, ...]], schedules: pl.DataFrame, season: int, as_of: date,
+    teams: Mapping[str, str | None],
+) -> dict[str, int]:
+    """Per player known to miss given weeks: how many of his team's games
+    still to be played (on or after `as_of`) fall in those weeks (byes and
+    weeks already played count nothing)."""
+    if not out_weeks:
+        return {}
+    left = schedules.filter((pl.col("season") == season) & (pl.col("gameday") >= as_of))
+    games = pl.concat([left.select("week", team="home_team"), left.select("week", team="away_team")])
+    out = {}
+    for pid, weeks in out_weeks.items():
+        team = teams.get(pid)
+        out[pid] = games.filter((pl.col("team") == team) & pl.col("week").is_in(list(weeks))).height if team else 0
+    return out
 
 
 def _situation(
@@ -661,6 +686,12 @@ def season_values(
     inj = _InjuryPath(inputs, position, player_ids, remaining, talent.shape[:2])
     if inputs.out_for_season:
         inj.multiplier = np.where(np.isin(player_ids, list(inputs.out_for_season)), 0.0, inj.multiplier)
+    if inputs.out_games:
+        # Known short absence: misses exactly those games, then counts as healthy
+        # (replaces the injury-report cut, which the known weeks supersede).
+        k = np.array([inputs.out_games.get(p, -1) for p in player_ids], dtype=float)
+        frac = np.maximum(remaining - k, 0.0) / np.maximum(remaining, 1)
+        inj.multiplier = np.where(k >= 0, frac, inj.multiplier)
     use_draft = draft_start is not None
     played_rookie = None
     out = [] if trace else None

@@ -303,15 +303,27 @@ def load_format(name: str) -> LeagueFormat:
 
 def load_out_for_season(season: int, news_as_of: date) -> frozenset[str]:
     """Player ids known (by `news_as_of`) to miss the rest of `season`
-    (config/out_for_season.yaml)."""
+    (config/out_for_season.yaml entries without `weeks`)."""
+    return frozenset(pid for pid, weeks in _out_rows(season, news_as_of) if weeks is None)
+
+
+def load_out_weeks(season: int, news_as_of: date) -> dict[str, tuple[int, ...]]:
+    """Player ids known (by `news_as_of`) to miss only some weeks of `season`
+    (entries in config/out_for_season.yaml with `weeks`; ben, 2026-12-01),
+    mapped to those weeks. Later games count as usual."""
+    return {pid: weeks for pid, weeks in _out_rows(season, news_as_of) if weeks is not None}
+
+
+def _out_rows(season: int, news_as_of: date) -> list[tuple[str, tuple[int, ...] | None]]:
     path = REPO_ROOT / "config" / "out_for_season.yaml"
     if not path.exists():
-        return frozenset()
+        return []
     rows = (yaml.safe_load(path.read_text()) or {}).get("players") or []
-    return frozenset(
-        str(r["player_id"]) for r in rows
+    return [
+        (str(r["player_id"]), None if r.get("weeks") is None else tuple(int(w) for w in r["weeks"]))
+        for r in rows
         if int(r["season"]) == season and date.fromisoformat(str(r["known_on"])) <= news_as_of
-    )
+    ]
 
 
 def load_draft_dates() -> DraftDates:
