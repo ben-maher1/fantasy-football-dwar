@@ -425,7 +425,7 @@ def value_inputs(
         dict(tables.player_static.select("player_id", "team").iter_rows()),
     )
     return ValueInputs(clock, draws, replacement, sigma, availability, short, situation, injury, start, p_play, out,
-                       marginal, out_games)
+                       marginal=marginal, out_games=out_games)
 
 
 def out_games_left(
