@@ -298,6 +298,30 @@ def bump_pairs(d: ModelData) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     return dst, src, seasons[dst] - seasons[src]
 
 
+FEAT_DRIFT = ("big", "big_rookie", "air")
+FEAT_DRIFT_SD = 2.0  # prior sd of each feat_drift coefficient (latent scale per unit share)
+
+
+def feature_center(d: ModelData) -> np.ndarray:
+    """(big, air) means over the fit's player-seasons: feat_drift's centering."""
+    air = d.ps_air[np.isfinite(d.ps_air)]
+    return np.array([float(np.mean(d.ps_big)), float(air.mean()) if len(air) else 0.0])
+
+
+def drift_features(names: tuple[str, ...], big, air, rookie, center) -> np.ndarray:
+    """(..., len(names)) feat_drift design from a season's big-week share,
+    air-yards share and rookie flag (broadcast together), centered on
+    `center` = (big, air); an unknown (NaN) air share counts as average.
+    Shared by the fit and the step-through filter."""
+    big, air, rookie = np.broadcast_arrays(np.asarray(big, float), np.asarray(air, float), np.asarray(rookie, float))
+    cols = {"big": big - center[0], "big_rookie": (big - center[0]) * rookie,
+            "air": np.where(np.isfinite(air), air - center[1], 0.0)}
+    unknown = set(names) - set(cols)
+    if unknown:
+        raise ValueError(f"unknown feat_drift features {sorted(unknown)}; known {FEAT_DRIFT}")
+    return np.stack([cols[n] for n in names], axis=-1)
+
+
 def has_opportunity(d: ModelData) -> bool:
     return d.x is not None and bool(np.isfinite(d.x).any())
 
@@ -311,7 +335,7 @@ def build_talent_model(
     season_bump: bool = False, season_bump_first: bool = True, rookie_fluke: bool = False,
     usage: bool = False, early_noise: bool = False, pick_sd: bool = False,
     curve_k: float | None = None, curve_sd: bool = False, pick_quad: bool = False,
-    rookie_t: bool = False, player_spread: bool = False,
+    rookie_t: bool = False, player_spread: bool = False, feat_drift: tuple[str, ...] = (),
     informed: Mapping[str, tuple[float, float]] | None = None,
 ) -> pm.Model:
     """With `round1`, first-round picks get their own step in the rookie
@@ -389,6 +413,13 @@ def build_talent_model(
     a boom-or-bust player's spikes are his own spread, not shared noise, and
     raise his expected points (talent uses his own sigma). Fixed across a
     career (ben, 2026-11-30, plan "player-specific weekly spread for WRs").
+
+    With `feat_drift` (names from FEAT_DRIFT), each offseason step's mean
+    also moves with the season before's own features, centered on this
+    fit's player-season means (saved as `feat_center`): "big", the share of
+    games with BIG_WEEK+ points; "big_rookie", the same but only out of a
+    rookie season (an extra slope there); "air", the mean air-yards share.
+    Coefficients `feat_drift` (plan "big weeks", ben 2026-11-30).
 
     `informed` maps parameter names (rookie-prior and age-curve terms) to
     (mean, sd): those parameters get Normal(mean, sd) priors in place of the
@@ -546,6 +577,14 @@ def build_talent_model(
                 b_qb = pm.Normal("qb_drift", 0.0, pr["covariate"])
                 b_low = pm.Normal("qb_drift_low", 0.0, pr["covariate"])
                 move = move + b_qb * q + b_low * np.minimum(q - QB_LOW_KNOT, 0.0)
+            if feat_drift:
+                center = feature_center(d)
+                pm.Deterministic("feat_center", pt.as_tensor_variable(center))
+                prev = later - 1
+                rookie = (d.ps_career_year[prev] == 1) if d.ps_career_year is not None else np.zeros(len(prev), bool)
+                fx = drift_features(feat_drift, d.ps_big[prev], d.ps_air[prev], rookie, center)
+                b_feat = pm.Normal("feat_drift", 0.0, FEAT_DRIFT_SD, shape=len(feat_drift))
+                move = move + pt.dot(fx, b_feat)
             steps = pt.set_subtensor(steps[later], move)
         if season_rho:
             # Pull toward average between seasons: level_k = m + rho^k (L0 - m)

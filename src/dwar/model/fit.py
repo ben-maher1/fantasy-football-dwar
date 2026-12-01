@@ -68,6 +68,7 @@ def sample(d: ModelData, cfg: ModelConfig, informed: dict[str, tuple[float, floa
         young_steps=p in cfg.young_steps, early_noise=p in cfg.early_noise, pick_sd=p in cfg.pick_sd,
         curve_k=cfg.rookie_curve.get(p), curve_sd=p in cfg.rookie_curve_sd, pick_quad=p in cfg.rookie_pick_quad,
         rookie_t=p in cfg.rookie_t, player_spread=p in cfg.player_spread,
+        feat_drift=tuple(cfg.feat_drift.get(p, ())),
         informed=informed,
     )
     jitter = {rv for rv in model.free_RVs if rv.name not in UNJITTERED}

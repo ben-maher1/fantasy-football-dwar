@@ -304,6 +304,12 @@ VARIANTS["wr_quad_spread"] = VARIANTS["wr_quad"] | {"player_spread": (POSITION,)
 # dev, +0.000 p17, -0.005 p14); the big-week gap is unchanged (veterans with
 # 0 / 2+ big weeks -1.07 / +0.48 vs -1.08 / +0.51). The c11 fold fit missed
 # R-hat (1.013); folds stopped there. Not kept.
+# Big-week drift (plan "big weeks", ben 2026-11-30 "Test both"): the
+# offseason step's mean moves with the season before's share of 20+ point
+# games (extra slope out of a rookie season), and in the second version also
+# its air-yards share. On young5 with the WR line, vs young5.
+VARIANTS["wr_bigdrift"] = VARIANTS["young5"] | {"feat_drift": {POSITION: ("big", "big_rookie")}, "rookie_pick_quad": ("RB",)}
+VARIANTS["wr_bigair_drift"] = VARIANTS["young5"] | {"feat_drift": {POSITION: ("big", "big_rookie", "air")}, "rookie_pick_quad": ("RB",)}
 
 # All eight tied the current model in every period. In the current model's
 # rookie forecast errors, early declare and age-adjusted yards per team pass
@@ -361,7 +367,8 @@ def run(name: str, period: str = "dev", seed: int = 0) -> Path:
     total = posterior["posterior"].sizes["chain"] * posterior["posterior"].sizes["draw"]
     draws = np.random.default_rng(seed).choice(total, N_SETTINGS, replace=False)
     settings = Settings.from_posterior(d, posterior, cfg.likelihood_for(POSITION), np.sort(draws), fade_qb=fade,
-                                     bump_first=cfg.season_bump_first)
+                                     bump_first=cfg.season_bump_first,
+                                       feat_names=tuple(cfg.feat_drift.get(POSITION, ())))
     exits = POSITION in cfg.injury_exits
     if exits:
         # Injury exits are left out of the fit; forecasts add them back at
@@ -452,7 +459,8 @@ def run_fold(name: str, fold: str, seed: int = 0) -> Path:
     total = posterior["posterior"].sizes["chain"] * posterior["posterior"].sizes["draw"]
     draws = np.random.default_rng(seed).choice(total, N_SETTINGS, replace=False)
     settings = Settings.from_posterior(d, posterior, cfg.likelihood_for(POSITION), np.sort(draws), fade_qb=fade,
-                                       bump_first=cfg.season_bump_first)
+                                       bump_first=cfg.season_bump_first,
+                                       feat_names=tuple(cfg.feat_drift.get(POSITION, ())))
     full = build_model_data(all_tables, POSITION, FOLD_FIRST, min_plays=cfg.min_plays.get(POSITION, 0),
                             unplayed_rookies=False, reference_players=d.player_ids)
     every = ST.players

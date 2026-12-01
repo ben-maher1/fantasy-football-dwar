@@ -184,6 +184,9 @@ class ModelConfig(_Frozen):
     pick_sd: tuple[str, ...] = ()      # rookie prior spread depends on draft capital (sd_pick, sd_undrafted)
     rookie_t: tuple[str, ...] = ()     # Student-t rookie prior deviations (nu_rookie) instead of Normal
     player_spread: tuple[str, ...] = ()  # each player's own weekly spread (tau_spread, spread_z)
+    # Offseason drift with the season before's own features, position ->
+    # names from model/talent.py FEAT_DRIFT ("big", "big_rookie", "air").
+    feat_drift: dict[str, tuple[str, ...]] = {}
     # Rookie prior on a curve in raw pick, floor + bump * exp(-(pick - 1) / k),
     # instead of a line in log pick: position -> k in picks (model/talent.py).
     rookie_curve: dict[str, float] = {}

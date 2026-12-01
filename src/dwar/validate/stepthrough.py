@@ -35,12 +35,14 @@ from scipy.stats import t as student_t
 from dwar.features.qb_rating import LOW_KNOT as QB_LOW_KNOT
 from dwar.features.qb_rating import QBFade, qb_fade
 from dwar.model.data import ModelData
+from dwar.model.data import BIG_WEEK
 from dwar.model.talent import (
     AGE_SHIFT_MAX,
     EARLY_GAMES,
     EARLY_NOISE_GAMES,
     GROWTH_YEARS,
     age_curve_effect,
+    drift_features,
     link,
     nonzero_prob,
     season_early,
@@ -101,6 +103,9 @@ class Settings:
     sd_undrafted: np.ndarray | None = None
     nu_rookie: np.ndarray | None = None     # Student-t rookie prior's degrees of freedom (rookie_t); None = Normal
     tau_spread: np.ndarray | None = None    # SD of players' log weekly-spread factors (player_spread); None = one spread
+    feat_names: tuple[str, ...] = ()        # offseason drift with the season's own features (feat_drift); () = off
+    feat_drift: np.ndarray | None = None    # (draws, len(feat_names)) their coefficients
+    feat_center: np.ndarray | None = None   # (2,) the fit's (big, air) centering
     exit_rate: float = 0.0                  # chance a game is an injury exit (games left out of the fit)
     exit_points: np.ndarray | None = None   # points in past injury-exit games, drawn for simulated exits
     age_curve: str = "quadratic"            # "plateau": beta1-3 are age_rise/fall/fall2; "talent": peak shifts
@@ -153,6 +158,14 @@ class Settings:
             q = self.fade.expected(q, offseason)
         return self.qb_drift[draw] * q + self.qb_drift_low[draw] * min(q - QB_LOW_KNOT, 0.0)
 
+    def feat_move(self, big, air, rookie, draw: np.ndarray) -> np.ndarray | float:
+        """Mean offseason move from the season before's big-week share `big`
+        (scalar or per particle), air-yards share and rookie flag."""
+        if not self.feat_names:
+            return 0.0
+        fx = drift_features(self.feat_names, big, air, rookie, self.feat_center)
+        return (fx * self.feat_drift[draw]).sum(axis=-1)
+
     @property
     def form(self) -> bool:
         return self.rho_form is not None
@@ -163,7 +176,8 @@ class Settings:
 
     @classmethod
     def from_posterior(cls, d: ModelData, posterior, likelihood: str, draws: np.ndarray,
-                       fade_qb: bool = False, bump_first: bool = True) -> Settings:
+                       fade_qb: bool = False, bump_first: bool = True,
+                       feat_names: tuple[str, ...] = ()) -> Settings:
         post = posterior["posterior"]
 
         def take(name: str, default: float | None = None, width: int | None = None) -> np.ndarray:
@@ -180,6 +194,11 @@ class Settings:
         r1 = d.round1 if d.round1 is not None else np.zeros(d.n_players)
         g = len(GROWTH_YEARS)
         plateau, talent, late = "age_rise" in post, "age_shift" in post, "age_late" in post
+        if bool(feat_names) != ("feat_drift" in post):
+            raise ValueError(f"feat_names {feat_names} do not match the posterior")
+        feat = take("feat_drift").reshape(len(draws), -1) if feat_names else None
+        if feat is not None and feat.shape[1] != len(feat_names):
+            raise ValueError(f"posterior has {feat.shape[1]} feat_drift terms, names {feat_names}")
         return cls(
             likelihood=likelihood,
             alpha0=take("alpha0"), alpha_pick=take("alpha_pick"), alpha_undrafted=take("alpha_undrafted"),
@@ -219,6 +238,8 @@ class Settings:
             sigma_fluke=take("sigma_fluke") if "sigma_fluke" in post else None,
             gamma_usage=take("gamma_usage") if "gamma_usage" in post else None,
             bump_first=bump_first,
+            feat_names=tuple(feat_names), feat_drift=feat,
+            feat_center=np.asarray(post["feat_center"].values).reshape(-1, 2)[0] if feat_names else None,
         )
 
 
@@ -289,6 +310,19 @@ class Player:
     qb: list[np.ndarray]             # each week's QB rating (0 when unknown)
     exits: list[np.ndarray] | None = None  # each week: an injury exit (scored, but not used to update)
     usage: list[np.ndarray] | None = None  # each week's (n, 2) usage from the season's earlier games (data.usage_design)
+    air: list[np.ndarray] | None = None    # each week's air-yards share (0 when unknown)
+
+    def season_feats(self, j: int, k: int | None = None) -> tuple[int, int, float, int]:
+        """Season j's first k games (all when None), injury exits left out
+        as in the fit: (big weeks, games, mean known air-yards share or NaN,
+        career year)."""
+        keep = np.ones(len(self.games[j]), bool) if self.exits is None else ~np.asarray(self.exits[j], bool)
+        if k is not None:
+            keep[k:] = False
+        a = self.air[j][keep] if self.air is not None else np.array([])
+        a = a[np.isfinite(a)]
+        return (int((self.games[j][keep] >= BIG_WEEK).sum()), int(keep.sum()),
+                float(a.mean()) if len(a) else np.nan, self.career_year[j])
 
     def qb_before(self, j: int, k: int) -> float:
         """The QB rating in the last game before game k of season j (0 before any)."""
@@ -315,6 +349,7 @@ def players(d: ModelData) -> list[Player]:
             qb=[(d.obs_qb[order] if d.obs_qb is not None else np.zeros(d.n_obs))[obs_ps == i] for i in ps],
             exits=None if d.obs_exit is None else [d.obs_exit[order][obs_ps == i] for i in ps],
             usage=None if d.obs_usage is None else [d.obs_usage[order][obs_ps == i] for i in ps],
+            air=None if d.obs_air is None else [d.obs_air[order][obs_ps == i] for i in ps],
         ))
     return out
 
@@ -356,10 +391,17 @@ class Filter:
                       if s.sigma_fluke is not None and not pl_.pre_window else np.zeros(len(self.draw)))
         self.logw = np.zeros(len(self.draw))
 
-    def offseason(self, gap: float, q: float = 0.0, career_games: float = 0.0, career_year: int = 0) -> None:
+    def offseason(self, gap: float, q: float = 0.0, career_games: float = 0.0, career_year: int = 0,
+                  prev: int | None = None) -> None:
         """Into a new season; `q` is the QB rating at the end of the season
-        before, `career_games` the games played before the new one."""
-        self.x = (self.s.revert(self.x, self.draw, max(gap, 1.0)) + self.s.drift(q, self.draw)
+        before (index `prev`, for its own features), `career_games` the games
+        played before the new one."""
+        feat = 0.0
+        if self.s.feat_names and prev is not None:
+            nbig, n, air, cy = self.p.season_feats(prev)
+            if n:
+                feat = self.s.feat_move(nbig / n, air, cy == 1, self.draw)
+        self.x = (self.s.revert(self.x, self.draw, max(gap, 1.0)) + self.s.drift(q, self.draw) + feat
                   + self.s.step_sd(self.draw, career_games, career_year, self.p.round1) * np.sqrt(max(gap, 1.0)) * self.rng.standard_normal(len(self.x)))
         self.dev = np.zeros(len(self.x))
         self.bump = self.s.bump_next(self.bump, self.draw, gap, self.rng, self.in_first)
@@ -459,13 +501,21 @@ def _simulate_ahead(f: Filter, j: int, done: int, horizon_games: list[int], rng:
     # Later seasons' QBs are unknown: the current one is carried forward,
     # or faded toward average (Settings.fade).
     q = p.qb_before(j, done)
+    # feat_drift: the season before each projected offseason supplies its
+    # big-week share (season j: games so far + its simulated rest; later
+    # seasons: their simulated games) and air-yards share (season j's so
+    # far, carried forward: later seasons' roles are unknown).
+    nbig0, n0, air0, cy_feat = p.season_feats(j, done)
+    air_feat = air0
+    big_feat: np.ndarray | None = None
     for h, n_games in enumerate(horizon_games):
         season = p.seasons[j] + h
         if h > 0 and n_games:
             # One drift per step between seasons played, as in the fit.
             # The QB behind this drift is season (j + h - 1)'s: h - 1 seasons on.
             cy_new = p.career_year[j] + h if p.career_year[j] > 0 else 0
-            x = s.revert(x, draw, season - prev_season) + s.drift(q, draw, h) + s.step_sd(draw, cg, cy_new, p.round1) * np.sqrt(season - prev_season) * rng.standard_normal(r)
+            feat = s.feat_move(big_feat, air_feat, cy_feat == 1, draw) if big_feat is not None else 0.0
+            x = s.revert(x, draw, season - prev_season) + s.drift(q, draw, h) + feat + s.step_sd(draw, cg, cy_new, p.round1) * np.sqrt(season - prev_season) * rng.standard_normal(r)
             dev = np.zeros(r)
             bump = s.bump_next(bump, draw, season - prev_season, rng, in_first)
             in_first = False
@@ -490,6 +540,10 @@ def _simulate_ahead(f: Filter, j: int, done: int, horizon_games: list[int], rng:
         if s.exit_rate > 0 and s.exit_points is not None:
             hurt = rng.random(sim.shape) < s.exit_rate
             sim = np.where(hurt, rng.choice(s.exit_points, sim.shape), sim)
+        if s.feat_names:
+            nb = (sim >= BIG_WEEK).sum(axis=1)
+            big_feat = (nbig0 + nb) / (n0 + n_games) if h == 0 else nb / n_games
+            cy_feat = p.career_year[j] if h == 0 else cy
         out.append(sim)
     return out
 
@@ -513,7 +567,7 @@ def step_through(
         for j, season in enumerate(p.seasons):
             if j > 0:
                 f.offseason(p.gaps[j], p.qb_before(j, 0), float(p.career_games[j][0]) if len(p.career_games[j]) else 0.0,
-                            p.career_year[j])
+                            p.career_year[j], prev=j - 1)
             g = p.games[j]
             for k in range(len(g) + 1):
                 if season in test_seasons and k < len(g):
