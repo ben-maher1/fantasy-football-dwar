@@ -58,8 +58,11 @@ def check_fit(posterior: DataTree, thresholds: DiagnosticThresholds) -> Diagnost
     # A setting held fixed (stored for downstream use, the same in every
     # draw) has nothing to check, and its R-hat would be NaN.
     post = posterior["posterior"].to_dataset()
-    fixed = [v for v, da in post.data_vars.items() if da.size and float(np.ptp(np.asarray(da.values, dtype=float))) == 0.0
-             and np.asarray(da.values).ndim == 2]
+    def _is_fixed(da) -> bool:
+        v = np.asarray(da.values, dtype=float)
+        return bool(v.size and v.ndim >= 2 and np.all(np.ptp(v.reshape(-1, *v.shape[2:]), axis=0) == 0.0))
+
+    fixed = [v for v, da in post.data_vars.items() if _is_fixed(da)]
     checked = posterior.copy()
     if fixed:
         checked["posterior"] = DataTree(post.drop_vars(fixed))
