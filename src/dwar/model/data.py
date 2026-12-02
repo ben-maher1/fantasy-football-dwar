@@ -63,6 +63,13 @@ class ModelData:
     obs_exit: np.ndarray | None = None      # (n_obs,) injury-exit game (features/exits.py), kept only with injury_exits="flag"
     obs_usage: np.ndarray | None = None     # (n_obs, 2) usage from the season's earlier games (usage_design); None without usage columns
     ps_usage_next: np.ndarray | None = None  # (n_ps, 2) usage as of a next game after each player-season's last (value layer)
+    # Season-level drift features (model/talent.py feat_drift; plan "big
+    # weeks", ben 2026-11-30): each game's air-yards share (NaN when unknown),
+    # and per player-season the share of games with BIG_WEEK+ points and
+    # the mean known air-yards share (NaN when none). Raw: the fit centers them on its own data.
+    obs_air: np.ndarray | None = None
+    ps_big: np.ndarray | None = None
+    ps_air: np.ndarray | None = None
 
     @property
     def n_obs(self) -> int:
@@ -76,6 +83,9 @@ class ModelData:
     def n_players(self) -> int:
         return len(self.player_ids)
 
+
+AIR_FIRST_SEASON = 2009  # first season with usable air-yards shares in nflverse player stats
+BIG_WEEK = 20.0  # points in a game that count as a big week (step 1 of the big-weeks plan)
 
 FLAG_MERGE_SHARE = 0.01  # flags differing on fewer than this share of rows are merged
 
@@ -415,6 +425,17 @@ def build_model_data(
             .sort("ps_idx", "week").group_by("ps_idx").agg(pl.col("q").last()))
     ps_qb_end = np.zeros(ps.height)
     ps_qb_end[ends["ps_idx"].to_numpy()] = ends["q"].to_numpy()
+    # nflverse air-yards shares are zero or broken before 2009: unknown (NaN).
+    obs_air = (obs.select(pl.when((pl.col("season") >= AIR_FIRST_SEASON) & pl.col("air_yards_share").is_finite())
+                          .then(pl.col("air_yards_share").cast(pl.Float64).clip(0.0, 1.0))
+                          .otherwise(None)).to_series().fill_null(np.nan).to_numpy()
+               if "air_yards_share" in obs.columns else np.full(obs.height, np.nan))
+    feats = (pl.DataFrame({"ps_idx": obs["ps_idx"], "big": (y >= BIG_WEEK).astype(float), "air": obs_air})
+             .with_columns(pl.col("air").fill_nan(None))
+             .group_by("ps_idx").agg(pl.col("big").mean(), pl.col("air").mean().fill_null(np.nan)))
+    ps_big, ps_air = np.zeros(ps.height), np.full(ps.height, np.nan)
+    ps_big[feats["ps_idx"].to_numpy()] = feats["big"].to_numpy()
+    ps_air[feats["ps_idx"].to_numpy()] = feats["air"].to_numpy()
     cg = (prior_games.group_by("player_id", "season")
           .agg(cg0=pl.col("career_games").min(), cg1=pl.col("career_games").max() + 1))
     cg = ps.select("player_id", "season", "ps_idx").join(cg, on=["player_id", "season"], how="left").sort("ps_idx")
@@ -455,6 +476,9 @@ def build_model_data(
         obs_usage=obs_usage,
         ps_usage_next=ps_usage_next,
         ps_qb_end=ps_qb_end,
+        obs_air=obs_air,
+        ps_big=ps_big,
+        ps_air=ps_air,
         ps_career_games=cg["cg0"].to_numpy().astype(float),
         ps_career_games_end=cg["cg1"].to_numpy().astype(float),
         obs_exit=obs["injury_exit"].fill_null(False).to_numpy() if injury_exits == "flag" and "injury_exit" in obs.columns
