@@ -204,7 +204,7 @@ def test_out_weeks_are_separate_and_point_in_time():
     assert weeks["00-0040126"] == (13, 14, 15)                       # Loveland: weeks only
     assert "00-0040126" not in load_out_for_season(2026, date(2026, 12, 1))
     assert "00-0040126" not in load_out_weeks(2026, date(2026, 11, 30))  # before it was known
-    assert load_out_weeks(2026, date(2026, 12, 2))["00-0037834"] == ()  # Purdy: back, misses nothing
+    assert load_out_weeks(2026, date(2026, 12, 1))["00-0037834"] == ()  # Purdy: back, misses nothing
 
 
 def test_out_games_left_counts_team_games_in_those_weeks():
