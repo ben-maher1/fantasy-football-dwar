@@ -204,6 +204,7 @@ def test_out_weeks_are_separate_and_point_in_time():
     assert weeks["00-0040126"] == (13, 14, 15)                       # Loveland: weeks only
     assert "00-0040126" not in load_out_for_season(2026, date(2026, 12, 1))
     assert "00-0040126" not in load_out_weeks(2026, date(2026, 11, 30))  # before it was known
+    assert load_out_weeks(2026, date(2026, 12, 2))["00-0037834"] == ()  # Purdy: back, misses nothing
 
 
 def test_out_games_left_counts_team_games_in_those_weeks():
@@ -216,7 +217,8 @@ def test_out_games_left_counts_team_games_in_those_weeks():
     })
     got = out_games_left({"a": (12, 13, 14, 15), "b": (14,), "c": (13,)}, sched, 2026, date(2026, 12, 1),
                          {"a": "CHI", "b": "CHI", "c": None})
-    assert got == {"a": 2, "b": 0, "c": 0}   # week 12 played already, CHI bye in 14, unknown team
+    assert got == {"a": 2, "b": 0, "c": 0}
+    assert out_games_left({"d": ()}, sched, 2026, date(2026, 12, 1), {"d": "CHI"}) == {"d": 0}   # week 12 played already, CHI bye in 14, unknown team
 
 
 def test_hurt_starter_keeps_qb1_role_for_next_season():
