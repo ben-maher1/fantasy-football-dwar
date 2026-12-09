@@ -257,6 +257,7 @@ class LeagueSetup:
     # unless added. Context player indices.
     free: np.ndarray | None = None
     waiver_slots: dict[str, int] | None = None   # waiver refills per position; None = NO_QB_WAIVER
+    reserve: np.ndarray | None = None  # (P,) bool: in an IR slot (holds no active roster spot)
 
 
 def seed_order(wins: np.ndarray, pf: np.ndarray, division: np.ndarray | None) -> np.ndarray:
@@ -282,11 +283,13 @@ def league_setup(lg: S.League, ctx: Context, xwalk: pl.DataFrame, lineup: dict[s
     where = {g: i for i, g in enumerate(ctx.player_id)}
     roster = np.full(len(ctx.player_id), -1)
     taxi = np.zeros(len(ctx.player_id), bool)
+    reserve = np.zeros(len(ctx.player_id), bool)
     for r in ros.iter_rows(named=True):
         i = where.get(r["gsis_id"])
         if i is not None:
             roster[i] = tid[r["roster_id"]]
             taxi[i] = r["slot"] == "taxi"
+            reserve[i] = r["slot"] == "reserve"
     s = lg.league["settings"]
     reg = int(s.get("playoff_week_start") or 15) - 1
     last = int(s.get("last_scored_leg") or 0)
@@ -310,7 +313,7 @@ def league_setup(lg: S.League, ctx: Context, xwalk: pl.DataFrame, lineup: dict[s
     return LeagueSetup(teams, st["owner"].to_list(), roster, taxi,
                        (st["wins"] + 0.5 * st["ties"]).to_numpy().astype(float), st["points_for"].to_numpy(),
                        sched, fmt, picks, int(s.get("draft_rounds") or 5), lineup, last + 1,
-                       st["division"].to_numpy())
+                       st["division"].to_numpy(), reserve=reserve)
 
 
 def _inputs(ctx: Context, d: int, j: int, extra: tuple[np.ndarray, np.ndarray, np.ndarray] | None,
@@ -354,8 +357,12 @@ def assets_for(lg: LeagueSetup, me: int) -> list[Asset]:
 
 def drop_for(ctx: Context, lg: LeagueSetup, me: int) -> int:
     """The player `me` would cut to make room for an added one: the
-    lowest projected points over the horizon (posterior mean)."""
+    lowest projected points over the horizon (posterior mean). Only active
+    players: cutting an IR or taxi player frees no active spot (ben, 2026-12-09)."""
     mine = np.flatnonzero(lg.roster == me)
+    held = lg.taxi[mine] | (lg.reserve[mine] if lg.reserve is not None else False)
+    if (~held).any():
+        mine = mine[~held]
     proj = (ctx.talent.mean(0) * ctx.share.mean(0)).sum(1)
     return int(mine[np.argmin(proj[mine])])
 
