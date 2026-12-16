@@ -223,6 +223,8 @@ def build(ci: CardInputs, out_dir: Path) -> dict:
             note = ["no projection (no game this season, no Sleeper projection)"]
         elif sl is None:
             note = ["no Sleeper projection: check his status"]
+        elif dw is not None and abs(dw - sl) > max(4.0, 0.5 * max(sl, dw)):
+            note = [f"DWAR {dw:.1f} vs Sleeper {sl:.1f}: big disagreement, often a role change DWAR has not seen yet"]
         out_rows.append(r | dict(dwar_weekly=dw, sleeper_cal=sl, blend=blend, note="; ".join(note)))
     wk = pl.DataFrame(out_rows, infer_schema_length=None)
     # the two rosters
