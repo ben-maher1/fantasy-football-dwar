@@ -3,12 +3,11 @@
 from __future__ import annotations
 
 import html
-from datetime import datetime
 
 import numpy as np
 import polars as pl
 
-from dwar.startsit.card import FLEX_OK, close_calls, lineup_total
+from dwar.startsit.card import FLEX_OK, close_calls
 
 CSS = """
 :root{color-scheme:light dark;--bg:light-dark(#ffffff,#0d1512);--ink:light-dark(#10201b,#e8f1ec);--mut:light-dark(#53645d,#9fb2a9);
@@ -156,6 +155,6 @@ def render(res: dict, games: dict, title_league: str, as_of: str, fit_note: str)
 <footer>
 <p><b>How to read it.</b> Projected = blend of DWAR's weekly number and Sleeper's projection (put on our scale), with weights from the 2018–2022 history test. DWAR = the board fit's expected points per game times this week's signals: matchup and home field (QB, RB), Vegas implied team total (RB, WR, TE), recent target and snap share (WR, TE) and teammates out. Ranges come from the weekly distribution tested in stage 1 (90% ranges covered 89–92% of outcomes). Every player is assumed active unless shown otherwise: check who is active before kickoff. If someone is out, ask for a refresh.</p>
 <p>{e(fit_note)}</p>
-<p>Teammates counted as out for the teammate-out lifts: NFL players Sleeper lists as Out, IR, PUP, suspended or not with a team, plus any you name. Players are drawn independently, so stacks (QB with his receivers) are not linked here.</p>
+<p>Teammates counted as out for the teammate-out lifts: NFL players Sleeper lists as Out, IR, PUP, suspended or not with a team, plus any you name. Simulated weeks link players in the same NFL game, using correlations measured on 2018-22 starters: a QB and his own receivers move together (+0.31), opposing QBs (+0.22), a QB and the other side's receivers (+0.11), and running backs lean slightly against each other. A stack makes your total swing more, which helps an underdog. The best-chance lineup accounts for this.</p>
 {out_note}
 </footer></main></body></html>"""

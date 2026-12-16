@@ -17,18 +17,23 @@ Sleeper's Out/IR designations for NFL teammates.
 
 Lineups: the highest-expected lineup, and the lineup with the best chance
 to beat this week's opponent (single swaps from the first, judged on
-shared simulated weeks). Draws are independent across players.
+shared simulated weeks). Draws are tied together by a Gaussian copula on
+each player's percentile within his own weekly distribution (CORR, learned
+on 2018-2022 starters, checked on 2023-2025; ben asked 2026-12-16): a QB
+and his own WR/TE move together (+0.31), opposing QBs (+0.22), a QB and
+the other side's pass catchers (+0.11); RBs lean slightly against each other.
 """
 
 from __future__ import annotations
 
-import json
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
 
 import numpy as np
 import polars as pl
+from scipy.stats import norm
+from scipy.stats import t as student_t
 
 from dwar.config import load_scoring
 from dwar.features.scoring import fantasy_points
@@ -43,6 +48,13 @@ FLEX_OK = {"FLEX": ("RB", "WR", "TE"), "SUPER_FLEX": ("QB", "RB", "WR", "TE"), "
            "REC_FLEX": ("WR", "TE")}
 SLEEPER_OUT = {"Out", "IR", "PUP", "Sus", "NA"}
 N_DRAWS = 20000
+# copula correlations by pair group (validate/startsit_corr.py, learned 2018-22;
+# 2023-25 within ~0.03 of these)
+CORR = {"same QB-WR/TE": 0.312, "same QB-RB": 0.056, "same RB-RB": -0.058, "same RB-WR/TE": -0.035,
+        "same WR/TE-WR/TE": -0.002, "opp QB-QB": 0.224, "opp QB-WR/TE": 0.114, "opp QB-RB": -0.010,
+        "opp RB-RB": -0.058, "opp RB-WR/TE": 0.027, "opp WR/TE-WR/TE": 0.047}
+_G = {"QB": "QB", "RB": "RB", "WR": "WR/TE", "TE": "WR/TE"}
+_ORDER = ["QB", "RB", "WR/TE"]
 
 
 @dataclass
@@ -57,6 +69,11 @@ class CardInputs:
     scoring: str = "half_ppr"
     proj_col: str = "pts_half_ppr"
     scale: dict[str, float] | None = None   # gsis -> scoring scale (Length first downs)
+    corr: dict[str, float] | None = None    # copula correlations (None = independent draws)
+
+    def __post_init__(self) -> None:
+        if self.corr is None:
+            self.corr = dict(CORR)
 
 
 def bracket_opponent(league_id: str, me: int, week: int, playoff_start: int) -> int | None:
@@ -99,9 +116,41 @@ def signal_mult(rows: pl.DataFrame, model: dict) -> np.ndarray:
     return m
 
 
-def draws(mean: np.ndarray, pos: np.ndarray, model: dict, n: int = N_DRAWS, seed: int = 15) -> np.ndarray:
-    """(n, players) weekly points from each position's blend distribution."""
+def pair_group(pos_a: str, pos_b: str, relation: str) -> str:
+    """CORR key for two players: relation is 'same' (teammates) or 'opp'."""
+    a, b = sorted((_G[pos_a], _G[pos_b]), key=_ORDER.index)
+    return f"{relation} {a}-{b}"
+
+
+def corr_matrix(pos: np.ndarray, team: np.ndarray, opp: np.ndarray, rho: dict[str, float] = CORR) -> np.ndarray:
+    """Copula correlation matrix: teammates and players in the same game get
+    their group's value, everyone else 0 (nearest valid correlation matrix)."""
+    n = len(pos)
+    C = np.eye(n)
+    for i in range(n):
+        for j in range(i + 1, n):
+            if team[i] is None or team[j] is None or pos[i] not in _G or pos[j] not in _G:
+                continue
+            rel = "same" if team[i] == team[j] else "opp" if opp[i] is not None and opp[i] == team[j] else None
+            if rel:
+                C[i, j] = C[j, i] = rho.get(pair_group(pos[i], pos[j], rel), 0.0)
+    w, V = np.linalg.eigh(C)
+    C = V @ np.diag(np.clip(w, 1e-6, None)) @ V.T
+    d = np.sqrt(np.diag(C))
+    return C / np.outer(d, d)
+
+
+def draws(mean: np.ndarray, pos: np.ndarray, model: dict, n: int = N_DRAWS, seed: int = 15,
+          team: np.ndarray | None = None, opp: np.ndarray | None = None,
+          rho: dict[str, float] | None = CORR) -> np.ndarray:
+    """(n, players) weekly points from each position's blend distribution,
+    correlated through a Gaussian copula when `team`/`opp` are given (else
+    independent)."""
     rng = np.random.default_rng(seed)
+    Z = rng.standard_normal((n, len(mean)))
+    if team is not None and opp is not None and rho and len(mean) > 1:
+        Z = Z @ np.linalg.cholesky(corr_matrix(pos, team, opp, rho)).T
+    U = norm.cdf(Z)
     out = np.zeros((n, len(mean)))
     for p, spec in model.items():
         k = np.flatnonzero(pos == p)
@@ -110,8 +159,10 @@ def draws(mean: np.ndarray, pos: np.ndarray, model: dict, n: int = N_DRAWS, seed
         par = spec["blend_params"]
         c = center_for("sqrt_hurdle", np.maximum(mean[k], 0.05), par, iters=30)
         pnz = nonzero_prob(c, par["h0"], par["h1"], np)
-        z = c[None] + par["sigma"] * rng.standard_t(par["nu"], (n, len(k)))
-        out[:, k] = np.where(rng.random((n, len(k))) < pnz[None], z ** 2, par["zero_value"])
+        u = U[:, k]
+        q = np.clip((u - (1 - pnz)) / pnz, 1e-9, 1 - 1e-9)
+        z = c[None] + par["sigma"] * student_t.ppf(q, par["nu"])
+        out[:, k] = np.where(u < 1 - pnz[None], par["zero_value"], z ** 2)
     return out
 
 
@@ -231,9 +282,8 @@ def build(ci: CardInputs, out_dir: Path) -> dict:
     teams = {ci.me: "me"} | ({opp: "opp"} if opp else {})
     owners = {int(r["roster_id"]): r for r in lg.rosters}
     card = {}
-    sim_all = {}
     for rid, tag in teams.items():
-        mine = ros.filter((pl.col("roster_id") == rid))
+        mine = ros.filter(pl.col("roster_id") == rid)
         t = mine.join(wk.select("player_id", "pos", "team", "opponent_team", "home", "imp", "dwar_rate", "mult",
                                 "dwar_weekly", "sleeper_raw", "sleeper_cal", "blend", "active", "role", "note",
                                 *[c for c in W.OUT_FEATURES]),
@@ -242,9 +292,20 @@ def build(ci: CardInputs, out_dir: Path) -> dict:
                            & pl.col("blend").is_not_null() & (pl.col("blend") > 0))
         t = t.filter(pl.col("position").is_in(list(W.POS)))
         mean = t["blend"].to_numpy(); pos = t["position"].to_numpy(); ok = t["startable"].to_numpy()
-        sim = draws(mean, pos, ci.model, seed=15 + rid)
         pick = best_lineup(mean, pos, ok, slots)
-        card[tag] = dict(roster_id=rid, table=t, mean=mean, pos=pos, ok=ok, sim=sim, pick=pick)
+        card[tag] = dict(roster_id=rid, table=t, mean=mean, pos=pos, ok=ok, pick=pick)
+    # one joint draw for both rosters: teammates and opponents across the two
+    # lineups are correlated (e.g. my QB and his WR, or my QB vs his QB)
+    tabs = [card[tag]["table"] for tag in card]
+    allt = pl.concat([x.select("position", "team", "opponent_team", "blend") for x in tabs], how="vertical_relaxed")
+    sim_joint = draws(allt["blend"].to_numpy(), allt["position"].to_numpy(), ci.model, seed=15 + ci.me,
+                      team=np.array(allt["team"].to_list(), dtype=object),
+                      opp=np.array(allt["opponent_team"].to_list(), dtype=object), rho=ci.corr)
+    at = 0
+    for tag in card:
+        k = card[tag]["table"].height
+        card[tag]["sim"] = sim_joint[:, at:at + k]
+        at += k
     res = {"slots": slots, "week": ci.week, "season": season, "opp": opp, "card": card,
            "owners": {rid: S._owners(lg).get(owners[rid].get("owner_id"), str(rid)) for rid in teams}}
     if "opp" in card:
