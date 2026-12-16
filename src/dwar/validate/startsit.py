@@ -70,13 +70,8 @@ CENTER = ["dvp", "vegas"]  # relative within position-week (no league-wide level
 def build_table(seasons: list[int] = SEASONS, scoring: str = "half_ppr") -> pl.DataFrame:
     stats = fantasy_points(load_raw("player_stats", seasons), load_scoring(scoring))
     df = W.player_games(stats, load_raw("rosters", seasons))
-    pm = df.filter(pl.col("season") <= 2019).group_by("pos").agg(pl.col("fpts").mean())
-    df = W.add_expectation(df, dict(zip(pm["pos"], pm["fpts"])))
-    df = W.add_baselines(df)
-    df = W.add_matchups(df, load_raw("schedules", seasons))
-    df = W.add_shares(df)
-    df = W.add_snaps(df, load_raw("snap_counts", [s for s in seasons if s >= 2013]), load_raw("players"))
-    df = W.add_roles(df)
+    df = W.build(df, load_raw("schedules", seasons), load_raw("snap_counts", [s for s in seasons if s >= 2013]),
+                 load_raw("players"))
     proj = sleeper_proj.load([s for s in seasons if s >= sleeper_proj.FIRST_SEASON])
     return W.add_sleeper(df, proj, sleeper_xwalk(proj))
 

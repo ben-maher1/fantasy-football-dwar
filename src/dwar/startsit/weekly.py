@@ -267,3 +267,29 @@ def add_sleeper(df: pl.DataFrame, proj: pl.DataFrame, xwalk: pl.DataFrame, col: 
          .group_by("gsis_id", "season", "week").agg(sleeper=pl.col(col).max())
          .rename({"gsis_id": "player_id"}))
     return df.join(p, on=["player_id", "season", "week"], how="left")
+
+
+def build(df: pl.DataFrame, schedules: pl.DataFrame, snaps: pl.DataFrame, players: pl.DataFrame) -> pl.DataFrame:
+    """All features on player games (plus any not-yet-played rows for the
+    coming week, flagged `pseudo`, whose own points are never used)."""
+    if "pseudo" not in df.columns:
+        df = df.with_columns(pseudo=pl.lit(False))
+    if "active" not in df.columns:
+        df = df.with_columns(active=pl.lit(True))
+    pm = df.filter((pl.col("season") <= 2019) & ~pl.col("pseudo")).group_by("pos").agg(pl.col("fpts").mean())
+    df = add_expectation(df.sort("player_id", "season", "week"), dict(zip(pm["pos"], pm["fpts"])))
+    df = add_baselines(df)
+    real = df.filter(~pl.col("pseudo"))
+    g = dvp_table(real)
+    nxt = dvp_next(real)
+    df = df.join(g.select("opponent_team", "season", "week", "pos", "dvp"),
+                 on=["opponent_team", "season", "week", "pos"], how="left")
+    # a coming-week row takes the defense's value after its latest game
+    df = df.join(nxt.rename({"dvp": "_dvp_next"}), on=["opponent_team", "season", "pos"], how="left").with_columns(
+        dvp=pl.when(pl.col("pseudo")).then(pl.col("_dvp_next")).otherwise(pl.col("dvp"))).drop("_dvp_next")
+    sides = team_sides(schedules).select("game_id", "team", "home", "vegas", "imp")
+    df = df.join(sides, on=["game_id", "team"], how="left")
+    df = add_shares(df)
+    df = add_snaps(df, snaps, players)
+    played = df.filter(~pl.col("pseudo") | pl.col("active"))
+    return add_roles(df, team_roles(played))
