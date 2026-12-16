@@ -309,7 +309,11 @@ def rookie_latent(
         rookie_sd = rookie_sd * np.exp(take("sd_pick")[:, None] * z[None, :])
     if "sd_curve" in post and curve:
         rookie_sd = rookie_sd * np.exp(take("sd_curve")[:, None] * cz[None, :])
-    latent = mean + rookie_sd * rng.standard_normal(mean.shape)
+    if "nu_rookie" in post:
+        dev = rng.standard_t(np.broadcast_to(take("nu_rookie")[:, None], mean.shape))
+    else:
+        dev = rng.standard_normal(mean.shape)
+    latent = mean + rookie_sd * dev
     if "eta" in post and d.season_x.shape[1]:
         first = np.flatnonzero(d.ps_is_first & (d.pre_window[d.ps_player] == 0))
         if len(first):

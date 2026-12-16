@@ -31,7 +31,11 @@ growth: [QB, WR, TE]         # lasting steps at career years 2 and 3, scaled by 
 # draft-slot curve, which tied it in sample and did a bit better out of sample;
 # both beat the line on five-year value). WR/TE stay on the line: the curve was
 # worse for them at the top out of sample. reports/rookie_curve.
-rookie_pick_quad: [RB]
+# WR and TE too (ben, 2026-11-28/29, chose it after the held-out draft-class
+# test tied: WR MAE 0.0+-0.5, TE -0.4+-0.4 on draft-day five-season value;
+# better at WR picks 13-32, higher forecasts at the top). Replaces the
+# first-round step for WR/TE. validate/career.py run_fold.
+rookie_pick_quad: [RB, WR, TE]
 pick_sd: [RB]
 # Game-by-game career model (plan "game-by-game career model and role
 # context", ben 2026-11-05), WR only so far: recent form that fades within a
@@ -59,6 +63,7 @@ draws_by_position:
   QB: 4000   # 2026-11-14/15 fits just missed R-hat at 2000 (1.011 at beta1); 4000 passed
 tune_by_position:
   RB: 2500   # longer tuning for the slow-mixing hurdle terms (h0, h1)
+  WR: 3000   # 1000 left young steps' size just short of R-hat (1.011, 2026-11-29 quad refit); 3000 as on the Nov 23 board
 # The game-by-game WR model was validated on 2013 on (ben: fewer, recent
 # years are fine); from 2006 its fit also runs out of memory (one form term
 # per game).

@@ -95,7 +95,7 @@ def player_weeks(snap: AsOfSnapshot, scoring: ScoringConfig) -> pl.DataFrame:
                  .join(team_car, on=["game_id", "team"], how="left")
                  .with_columns(carry_share=pl.when(pl.col("team_carries") > 0)
                                .then(pl.col("carries").fill_null(0) / pl.col("team_carries")).otherwise(None)))
-    rec = [c for c in ("targets", "receiving_yards") if c in snap.stats.columns]
+    rec = [c for c in ("targets", "receiving_yards", "air_yards_share") if c in snap.stats.columns]
     if rec:
         # Targets and receiving yards, for a receiver's own yards per target
         # (features/efficiency.py).

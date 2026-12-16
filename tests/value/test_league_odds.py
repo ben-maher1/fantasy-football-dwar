@@ -177,3 +177,34 @@ def test_waiver_add_cuts_and_taxi_stash_waits_a_season():
     d = np.stack([O.simulate_path(ctx, lg, i % 4, 2, rng, ctx.talent.mean(0), assets, {0: 0})[1] for i in range(60)])
     assert d[:, 0, 0].mean() > 0.4 and d[:, 1, 0].mean() > 0.4     # the add helps both seasons
     assert (d[:, 0, 1] == 0).all() and d[:, 1, 1].mean() > 0.4     # the stash only from next season
+
+
+def test_known_out_weeks_zero_those_weeks_and_restore_the_rest():
+    from types import SimpleNamespace
+    from dwar.value.league_odds import known_out_weeks
+    wm = {13: np.ones(2), 14: np.ones(2), 15: np.ones(2)}
+    share = np.full((3, 2, 4), 0.5)
+    share[:, 0, 0] = 0.6 * 1 / 3          # value layer spread 2 missed of 3 games
+    clock = SimpleNamespace(remaining={"CHI": 3}, remaining_default=3)
+    known_out_weeks(wm, share, ["a", "b"], ["CHI", "CHI"], {"a": (13, 14)}, {"a": 2}, clock)
+    assert wm[13][0] == 0 and wm[14][0] == 0 and wm[15][0] == 1 and wm[13][1] == 1
+    np.testing.assert_allclose(share[:, 0, 0], 0.6)   # back to his usual rate in the weeks he plays
+    np.testing.assert_allclose(share[:, 0, 1:], 0.5)  # later seasons untouched
+
+
+def test_drop_for_skips_ir_and_taxi():
+    """The cut for an add is the lowest-projected ACTIVE player: an IR or taxi
+    player frees no active roster spot (ben, 2026-12-09)."""
+    from types import SimpleNamespace
+
+    import numpy as np
+
+    from dwar.value.league_odds import drop_for
+
+    proj = np.array([[[5.0]], [[0.0]], [[0.1]], [[2.0]], [[1.0]]]).transpose(1, 0, 2)  # (1 draw, 5 players, 1 season)
+    ctx = SimpleNamespace(talent=proj, share=np.ones_like(proj))
+    lg = SimpleNamespace(roster=np.array([0, 0, 0, 0, 1]), taxi=np.array([False, False, True, False, False]),
+                         reserve=np.array([False, True, False, False, False]))
+    assert drop_for(ctx, lg, 0) == 3            # player 1 is on IR, player 2 on taxi
+    lg.reserve = None
+    assert drop_for(ctx, lg, 0) == 1            # no IR info: old behaviour

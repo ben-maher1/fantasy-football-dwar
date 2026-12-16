@@ -19,3 +19,46 @@ players:
     season: 2026
     known_on: 2026-11-25   # reported by ben
     note: out for the season (reported by ben, 2026-11-25; same entry as PR #20)
+  # Entries with `weeks` miss only those weeks (their team's games in them),
+  # then count as healthy (ben, 2026-12-01).
+  - player_id: "00-0038606"
+    name: Parker Washington
+    season: 2026
+    weeks: [13, 14]
+    known_on: 2026-12-01   # reported by ben (out week 12 too)
+  - player_id: "00-0040126"
+    name: Colston Loveland
+    season: 2026
+    weeks: [13, 14, 15]
+    known_on: 2026-12-01   # reported by ben
+  - player_id: "00-0041040"
+    name: Antonio Williams
+    season: 2026
+    weeks: [13, 14]
+    known_on: 2026-12-01   # reported by ben
+  - player_id: "00-0039391"
+    name: Kimani Vidal
+    season: 2026
+    known_on: 2026-12-01   # reported by ben
+    note: out for the season (reported by ben)
+  - player_id: "00-0033537"
+    name: Deshaun Watson
+    season: 2026
+    known_on: 2026-12-01   # reported by ben
+    note: out for the season (reported by ben)
+  - player_id: "00-0039880"
+    name: Malik Washington
+    season: 2026
+    known_on: 2026-12-01   # reported by ben
+    note: out for the season (reported by ben)
+  - player_id: "00-0035676"
+    name: A.J. Brown
+    season: 2026
+    known_on: 2026-12-01   # reported by ben
+    note: out for the season (reported by ben)
+  # `weeks: []` = misses no more games: overrides the injury-report cut.
+  - player_id: "00-0037834"
+    name: Brock Purdy
+    season: 2026
+    weeks: []
+    known_on: 2026-12-01   # ben reported 2026-12-02 (out week 12, ankle; back week 13 for the rest of the season); dated to the Dec 1 run it updates

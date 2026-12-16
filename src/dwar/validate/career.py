@@ -257,6 +257,27 @@ VARIANTS: dict[str, dict] = {
     "prospect": {"game_steps": (POSITION,), "game_mode": "form", "qb_drift": (POSITION,), "sampler": {"draws": 3500},
                  "fade_qb": True, "young_steps": (POSITION,), "horizon": 5, "discount": 0.8,
                  "prospect": {POSITION: PROSPECT_METRICS}},
+    # Hot-starting mid-round rookie WRs were under-forecast (Douglas check,
+    # 2026-11-28: 8.5+ PPG after 7 games beat the next-season forecast by
+    # 2.9). rookie_t: Student-t rookie prior on top of young5 (plan "fix
+    # hot-starting rookie WR forecasts", ben approved 2026-11-28).
+    "wr_rookie_t": {"game_steps": (POSITION,), "game_mode": "form", "qb_drift": (POSITION,), "sampler": {"draws": 3500},
+                    "fade_qb": True, "young_steps": (POSITION,), "horizon": 5, "discount": 0.8,
+                    "rookie_t": (POSITION,)},
+    # Result (2026-11-28): ties young5 in all three periods (discounted log
+    # -0.001 dev, +0.001 p17, -0.000 p14); nu_rookie ~17-21 (near Normal), and
+    # hot rookies' forecasts barely moved. Not kept. Hot (8.5+ PPG after 5-9
+    # games) mid-round rookies were under-forecast next season in p14 (+3.3)
+    # and p17 (+2.0) but not dev (-0.6), and 6-8.5 starters just as much.
+    # ben, 2026-11-28: rookie prior center quadratic in log pick for WR and
+    # TE, as for RBs (rookie_pick_quad; replaces the first-round step).
+    "wr_quad": {"game_steps": (POSITION,), "game_mode": "form", "qb_drift": (POSITION,), "sampler": {"draws": 3500},
+                "fade_qb": True, "young_steps": (POSITION,), "horizon": 5, "discount": 0.8,
+                "rookie_pick_quad": (POSITION,)},
+    "te_base5": {"game_steps": (), "qb_drift": (), "young_steps": (), "sampler": {"draws": 3500},
+                 "horizon": 5, "discount": 0.8},
+    "te_quad": {"game_steps": (), "qb_drift": (), "young_steps": (), "sampler": {"draws": 3500},
+                "horizon": 5, "discount": 0.8, "rookie_pick_quad": (POSITION,)},
     "plateau": {"game_steps": (POSITION,), "game_mode": "form", "qb_drift": (POSITION,), "sampler": {"draws": 3500},
                 "fade_qb": True, "young_steps": (POSITION,), "age_curve": {POSITION: "plateau"}},
     "agetalent": {"game_steps": (POSITION,), "game_mode": "form", "qb_drift": (POSITION,), "sampler": {"draws": 3500},
@@ -265,6 +286,36 @@ VARIANTS: dict[str, dict] = {
               "fade_qb": True, "age_curve": {POSITION: "cubic"}},
 }
 
+
+# Five seasons from draft day = the rookie season + 4 more (horizon 4), so
+# the 2021 class is scored too (ben, 2026-11-28). Same fits; step-through only.
+for _n in ("young5", "wr_quad", "te_base5", "te_quad"):
+    VARIANTS[f"{_n}_h4"] = VARIANTS[_n] | {"horizon": 4, "reuse_fit": {p: _n for p in PERIODS}}
+
+# young5's c15 fold fit just missed R-hat (1.016 at beta1): the same model with more draws.
+VARIANTS["young5_d5"] = VARIANTS["young5"] | {"draws_by_position": {"WR": 6000}}  # draws_by_position overrides sampler.draws
+
+# Player-specific weekly spread (plan "player-specific weekly spread for WRs",
+# ben approved 2026-11-30): forward windows vs young5, held-out class folds vs wr_quad.
+VARIANTS["wr_spread"] = VARIANTS["young5"] | {"player_spread": (POSITION,), "rookie_pick_quad": ("RB",)}  # young5 fits predate the WR quadratic: keep the WR line
+VARIANTS["wr_quad_spread"] = VARIANTS["wr_quad"] | {"player_spread": (POSITION,)}
+# Result (2026-11-30): players' spreads differ little (tau_spread 0.07-0.10,
+# about +-9%); forward windows tie or slightly worse (discounted log -0.001
+# dev, +0.000 p17, -0.005 p14); the big-week gap is unchanged (veterans with
+# 0 / 2+ big weeks -1.07 / +0.48 vs -1.08 / +0.51). The c11 fold fit missed
+# R-hat (1.013); folds stopped there. Not kept.
+# Big-week drift (plan "big weeks", ben 2026-11-30 "Test both"): the
+# offseason step's mean moves with the season before's share of 20+ point
+# games (extra slope out of a rookie season), and in the second version also
+# its air-yards share. On young5 with the WR line, vs young5.
+VARIANTS["wr_bigdrift"] = VARIANTS["young5"] | {"feat_drift": {POSITION: ("big", "big_rookie")}, "rookie_pick_quad": ("RB",)}
+VARIANTS["wr_bigair_drift"] = VARIANTS["young5"] | {"feat_drift": {POSITION: ("big", "big_rookie", "air")}, "rookie_pick_quad": ("RB",)}
+# Result (2026-12-01, all 6 fits pass): the fit's big-week drift comes out
+# NEGATIVE (-0.25 to -0.30, rookie extra ~0 +- 0.8), air-yards drift too
+# (-0.15 to -0.50). bigdrift vs young5, five-year value: log +0.009 dev /
+# +0.009 p17 / +0.018 p14, MAE -0.2 / -0.5 / +2.1 (mixed); the big-week gap
+# WIDENS (veterans 0 / 2+ big weeks -1.19 / +0.73 vs -1.08 / +0.51).
+# bigair_drift is worse than bigdrift on dev and p17. Neither kept.
 
 # All eight tied the current model in every period. In the current model's
 # rookie forecast errors, early declare and age-adjusted yards per team pass
@@ -322,7 +373,8 @@ def run(name: str, period: str = "dev", seed: int = 0) -> Path:
     total = posterior["posterior"].sizes["chain"] * posterior["posterior"].sizes["draw"]
     draws = np.random.default_rng(seed).choice(total, N_SETTINGS, replace=False)
     settings = Settings.from_posterior(d, posterior, cfg.likelihood_for(POSITION), np.sort(draws), fade_qb=fade,
-                                     bump_first=cfg.season_bump_first)
+                                     bump_first=cfg.season_bump_first,
+                                       feat_names=tuple(cfg.feat_drift.get(POSITION, ())))
     exits = POSITION in cfg.injury_exits
     if exits:
         # Injury exits are left out of the fit; forecasts add them back at
@@ -348,6 +400,88 @@ def run(name: str, period: str = "dev", seed: int = 0) -> Path:
     rows.write_parquet(path)
     return path
 
+
+# Held-out draft classes (ben, 2026-11-28): instead of fitting only on the
+# seasons before a test window, hold out whole draft classes. Their players
+# are removed from the fit entirely (every season, so none of their careers
+# leaks in); the fit uses everyone else over FOLD_FIRST-2025; the held-out
+# rookies are then forecast from their first game on. Every class 2011-2021
+# is scored once, on five seasons from draft day (rookie year + 4).
+FOLD_FIRST = 2011
+FOLDS = {"c11": (2011, 2014), "c15": (2015, 2018), "c19": (2019, 2021)}
+
+
+def _class_year(static: pl.DataFrame) -> pl.Expr:
+    return pl.coalesce(pl.col("draft_year"), pl.col("first_season"))
+
+
+def held_out_ids(tables, fold: str) -> set[str]:
+    lo, hi = FOLDS[fold]
+    st = tables.player_static.filter(pl.col("position") == POSITION).with_columns(cls=_class_year(tables.player_static))
+    return set(st.filter(pl.col("cls").is_between(lo, hi))["player_id"].to_list())
+
+
+def _drop_players(tables, ids: set[str]):
+    from dwar.features.player_tables import PlayerTables
+
+    keep = lambda df: df.filter(~pl.col("player_id").is_in(list(ids)))
+    return PlayerTables(as_of=tables.as_of, player_weeks=keep(tables.player_weeks),
+                        player_seasons=keep(tables.player_seasons), player_static=keep(tables.player_static))
+
+
+def run_fold(name: str, fold: str, seed: int = 0) -> Path:
+    """Variant `name` on one held-out-classes fold; forecasts for the held-out
+    players only, scored with horizon 4 (five seasons) at DISCOUNT."""
+    import dwar.validate.stepthrough as ST
+
+    base = load_model_config()
+    v = dict(VARIANTS[name])
+    fade = v.pop("fade_qb", False)
+    v.pop("reuse_fit", None)
+    particles = v.pop("particles", PARTICLES)
+    v.pop("horizon", None)
+    discount = v.pop("discount", DISCOUNT)
+    if "sampler" in v:
+        v["sampler"] = base.sampler.model_copy(update=v["sampler"])
+    cfg = base.model_copy(update={"first_season": FOLD_FIRST, "positions": (POSITION,),
+                                  "first_season_by_position": {POSITION: FOLD_FIRST}} | v)
+    out = root(name, fold)
+    out.mkdir(parents=True, exist_ok=True)
+    all_tables = _tables(OUTCOMES_AS_OF)
+    ids = held_out_ids(all_tables, fold)
+    d = position_data(_drop_players(all_tables, ids), POSITION, cfg)
+    assert not ids & set(d.player_ids), "held-out players leaked into the fit"
+    nc = out / "fit.nc"
+    if nc.exists():
+        posterior = xr.open_datatree(nc)
+    else:
+        start = time.perf_counter()
+        posterior = sample(d, cfg)
+        runtime = time.perf_counter() - start
+        diag = check_fit(posterior, cfg.diagnostics)
+        (out / "diagnostics.json").write_text(json.dumps(diag.to_dict() | {"runtime_s": round(runtime, 1)}, indent=2, default=str))
+        posterior.to_netcdf(nc)
+        log.info("%s %s fit: passed=%s runtime %.0fs %s", name, fold, diag.passed, runtime, diag.failures)
+    total = posterior["posterior"].sizes["chain"] * posterior["posterior"].sizes["draw"]
+    draws = np.random.default_rng(seed).choice(total, N_SETTINGS, replace=False)
+    settings = Settings.from_posterior(d, posterior, cfg.likelihood_for(POSITION), np.sort(draws), fade_qb=fade,
+                                       bump_first=cfg.season_bump_first,
+                                       feat_names=tuple(cfg.feat_drift.get(POSITION, ())))
+    full = build_model_data(all_tables, POSITION, FOLD_FIRST, min_plays=cfg.min_plays.get(POSITION, 0),
+                            unplayed_rookies=False, reference_players=d.player_ids)
+    every = ST.players
+    ST.players = lambda dd: [p for p in every(dd) if p.player_id in ids]
+    try:
+        lo, hi = FOLDS[fold]
+        rows = step_through(settings, full, tuple(range(lo, hi + 1)), LAST_SEASON, seed=cfg.seed, m=particles,
+                            horizon=4, discount=discount)
+    finally:
+        ST.players = every
+    rows = rows.filter(pl.col("career_year") == 1)
+    path = out / "forecasts.parquet"
+    rows.write_parquet(path)
+    log.info("%s %s: %d held-out players, %d rows", name, fold, len(ids), rows.height)
+    return path
 
 def _points(d, seasons: tuple[int, ...], last_season: int) -> pl.DataFrame:
     """Forecast points like `step_through`'s with plain features: draft slot,
@@ -527,7 +661,9 @@ if __name__ == "__main__":
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s")
     cmd = sys.argv[1]
     period = sys.argv[4] if cmd == "compare" and len(sys.argv) > 4 else (sys.argv[3] if cmd == "run" and len(sys.argv) > 3 else "dev")
-    if cmd == "run":
+    if cmd == "fold":
+        print(run_fold(sys.argv[2], sys.argv[3]))
+    elif cmd == "run":
         print(history_baseline() if sys.argv[2] == "history" else run(sys.argv[2], period))
     elif cmd == "compare":
         res = compare(sys.argv[2], sys.argv[3], period)
