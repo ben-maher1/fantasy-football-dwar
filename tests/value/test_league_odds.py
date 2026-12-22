@@ -208,3 +208,51 @@ def test_drop_for_skips_ir_and_taxi():
     assert drop_for(ctx, lg, 0) == 3            # player 1 is on IR, player 2 on taxi
     lg.reserve = None
     assert drop_for(ctx, lg, 0) == 1            # no IR info: old behaviour
+
+
+def _ctx_picks(qb_talent: list[float], rookie_by_slot: list[float]) -> O.Context:
+    """Two teams, a three-season horizon, a 2027 draft whose slot 1 and 2
+    rookies have the given talent."""
+    D, J = 4, 3
+    tal = np.broadcast_to(np.array(qb_talent)[None, :, None], (D, 3, J)).copy()
+    rookies = {2027: (np.array([1, 2]), np.array(["QB", "QB"], object),
+                      np.broadcast_to(np.array(rookie_by_slot)[None, :, None], (D, 2, J)).copy(), np.ones((D, 2, J)))}
+    hurdle = {"sigma": 0.5, "nu": 30.0, "h0": 1.5, "h1": 1.0, "zero_value": 0.0}
+    return O.Context(season0=2026, player_id=["ga", "gb", "gc"], position=np.array(["QB"] * 3, object),
+                     talent=tal, share=np.ones((D, 3, J)), rookies=rookies, waiver={"QB": 0.0},
+                     params={"QB": hurdle}, likelihood={"QB": "sqrt_hurdle"})
+
+
+def test_trade_moves_are_the_same_from_both_sides():
+    lg = _setup(_ctx([15.0, 40.0, 10.0]))
+    a, b = O.trade_pair(0, 0, 1, [("player", 0)], [("player", 2)])
+    assert O.trade_moves(a, lg) == O.trade_moves(b, lg) == (("player", 0, 0, 1), ("player", 2, 1, 0))
+    # Partner found from the pieces when not given; a piece sent and got back cancels.
+    c = O.Asset("trade", 2, 0, "trade", (("player", 0, "remove"), ("player", 2, "add")))
+    assert O.trade_moves(c, lg) == O.trade_moves(a, lg)
+    same = O.Asset("trade", 3, 0, "trade", (("player", 0, "remove"), ("player", 0, "add")))
+    assert O.trade_moves(same, lg) == ()
+
+
+def test_a_trade_that_costs_now_moves_its_own_pick_up():
+    # Team 0 has no traded picks here: it owns its own 2027 1st (as does team 1).
+    ctx = _ctx_picks([30.0, 1.0, 10.0], [40.0, 1.0])      # slot 1 (worst team's pick) is a star rookie
+    league = S.League(LEAGUE, [dict(ROSTERS[0], taxi=[]), ROSTERS[1]], USERS, [], MATCHUPS, {})
+    xw = pl.DataFrame({"sleeper_id": ["a", "b", "c"], "gsis_id": ["ga", "gb", "gc"]})
+    lg = O.league_setup(league, ctx, xw, {"QB": 1})
+    assert (2027, 1, 0, 0) in lg.picks and (2027, 1, 1, 1) in lg.picks
+    # Team 0 gives its 30-PPG QB for team 1's 10-PPG QB: it gets worse in 2026 ...
+    deal = O.trade_pair(0, 0, 1, [("player", 0)], [("player", 2)])
+    worlds, flat, moved = [], [], []
+    for i in range(60):
+        pc = np.zeros((3, 2), np.int8)
+        worlds.append(O.simulate_path(ctx, lg, i % 4, 3, np.random.default_rng([4, i]), ctx.talent.mean(0), deal,
+                                      place_change=pc)[1])
+        flat.append(O.simulate_path(ctx, lg, i % 4, 3, np.random.default_rng([4, i]), ctx.talent.mean(0), deal,
+                                    trade_worlds=False)[1])
+        moved.append(pc)
+    worlds, flat, moved = np.stack(worlds), np.stack(flat), np.stack(moved)
+    assert moved[:, 0, 0].mean() > 0.3 and (moved[:, :, 0] == -moved[:, :, 1]).all()   # team 0 finishes lower in 2026
+    assert worlds[:, 0, 0].mean() < 0 and (worlds[:, :, 0] == -worlds[:, :, 1]).all()   # two teams: zero sum
+    # ... so it drafts the star rookie in 2027 and is better in 2027 than the one-team version says.
+    assert worlds[:, 1, 0].mean() > flat[:, 1, 0].mean() + 0.2
