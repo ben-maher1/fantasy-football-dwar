@@ -11,6 +11,10 @@ becomes a rookie of that year's class (its slot set by the team's finish
 the season before, worst team first), and nothing else changes (no trades
 or waiver pickups: a player who leaves is replaced by the waiver level).
 
+A trade being valued is played as its own copy of the league on the same
+weeks (ben, 2026-12-22): the pieces change hands on both rosters, so both
+teams' finishes, and every later draft slot, move with it.
+
 Lineups are set by what managers can know (posterior mean talent), each
 player plays his own projected share of weeks, taxi players cannot start
 this season, and there is no waiver QB (an empty QB slot scores 0).
@@ -342,6 +346,39 @@ class Asset:
     team: int      # whose odds
     mode: str      # "remove", "add" or "trade"
     parts: tuple = ()   # for a trade: ((kind, ref, "remove" | "add"), ...) all for `team`
+    partner: int = -1   # for a trade: the other team (-1: whoever owns the pieces `team` gets)
+
+
+def trade_pair(ref: int, me: int, partner: int, send: list[tuple[str, int]], get: list[tuple[str, int]]
+               ) -> list[Asset]:
+    """Both sides of one trade, `me` sending `send` to `partner` for `get`
+    ((kind, ref) pieces). The two share one replayed league (trade_moves)."""
+    a = Asset("trade", ref, me, "trade", tuple((k, r, "remove") for k, r in send) + tuple((k, r, "add") for k, r in get),
+              partner)
+    b = Asset("trade", ref, partner, "trade", tuple((k, r, "add") for k, r in send) + tuple((k, r, "remove") for k, r in get),
+              me)
+    return [a, b]
+
+
+def trade_moves(x: Asset, lg: LeagueSetup) -> tuple[tuple[str, int, int, int], ...]:
+    """A trade as (kind, ref, from team, to team) moves, sorted, so both
+    sides of the same trade give the same key. A piece both sent and got
+    cancels out."""
+    def owner(kind: str, ref: int) -> int:
+        return int(lg.roster[ref]) if kind == "player" else int(lg.picks[ref][3])
+    sent = {(k, r) for k, r, m in x.parts if m == "remove"}
+    got = {(k, r) for k, r, m in x.parts if m == "add"}
+    sent, got = sent - got, got - sent
+    partner = x.partner
+    if partner < 0:
+        others = {owner(k, r) for k, r in got} - {x.team}
+        if len(others) > 1:
+            raise ValueError(f"trade {x.ref}: pieces from several teams; give the partner")
+        partner = others.pop() if others else -1
+    if sent and partner < 0:
+        raise ValueError(f"trade {x.ref}: nothing comes back, so name the partner")
+    moves = [(k, r, x.team, partner) for k, r in sent] + [(k, r, owner(k, r), x.team) for k, r in got]
+    return tuple(sorted(m for m in moves if m[2] != m[3]))
 
 
 def assets_for(lg: LeagueSetup, me: int) -> list[Asset]:
@@ -455,7 +492,8 @@ def waiver_assets(fa: np.ndarray, me: int, stash: np.ndarray | None = None) -> l
 def _season(li: LeagueInputs, team: np.ndarray, T: int, lineup: dict[str, int], weeks: int,
             rng: np.random.Generator, cfs: dict[int, list[tuple]], drop: dict[int, int],
             mult: np.ndarray | None = None, link: tuple | None = None,
-            waiver_slots: dict[str, int] | None = None) -> tuple[np.ndarray, dict[int, np.ndarray]]:
+            waiver_slots: dict[str, int] | None = None, alts: list[np.ndarray] | None = None
+            ) -> tuple[np.ndarray, dict[int, np.ndarray], list[np.ndarray]]:
     """Weekly lineup points (T, weeks) for fixed rosters, and for each team
     k in `cfs` its points (C_k, weeks) under each counterfactual: ("remove",
     i) takes pool player i off, ("add", i) adds him (cutting `drop[k]`).
@@ -464,8 +502,11 @@ def _season(li: LeagueInputs, team: np.ndarray, T: int, lineup: dict[str, int], 
     managers see it when they set lineups) and 0 is a week out (bye).
     `link` (pool NFL team, role, (weeks, teams) NFL opponents, Cholesky
     factor, handoffs, number of NFL teams) links weekly draws within NFL
-    games and moves teammates' expected points when a QB1 or RB1 sits."""
-    rost = np.flatnonzero(team >= 0)      # rostered, plus free agents on team T (never scored unless added)
+    games and moves teammates' expected points when a QB1 or RB1 sits.
+    `alts` are other team assignments of the same pool (trade worlds): each
+    gets its own (T, weeks) lineup points from the very same player weeks."""
+    alts = alts or []
+    rost = np.flatnonzero(np.any([t >= 0 for t in [team, *alts]], axis=0))   # rostered somewhere, plus free agents (team T)
     loc = np.full(len(team), -1)
     loc[rost] = np.arange(len(rost))
     pos_r = li.pos[rost]
@@ -508,6 +549,7 @@ def _season(li: LeagueInputs, team: np.ndarray, T: int, lineup: dict[str, int], 
     wkey = np.array([[li.waiver[p]] * weeks for p in wpos], float).reshape(len(wpos), weeks)
     extra_pos = np.array([p for p in ("QB", "RB", "WR", "TE") for _ in range(4)], object)   # room for 4 adds each
     base = np.zeros((T, weeks))
+    alt_base = [np.zeros((T, weeks)) for _ in alts]
     out: dict[int, np.ndarray] = {}
     team_r = team[rost]
     for k in range(T):
@@ -518,6 +560,14 @@ def _season(li: LeagueInputs, team: np.ndarray, T: int, lineup: dict[str, int], 
         pk = np.concatenate([pts[mine], wpts], 0)
         spos = np.concatenate([pos_r[mine], wpos])
         base[k] = lineup_scores(key.T, pk.T, spos, lineup)
+        for a, ta in enumerate(alts):
+            mine_a = np.flatnonzero(ta[rost] == k)
+            if np.array_equal(mine_a, mine):
+                alt_base[a][k] = base[k]
+            else:
+                alt_base[a][k] = lineup_scores(np.concatenate([key_r[mine_a], wkey], 0).T,
+                                               np.concatenate([pts[mine_a], wpts], 0).T,
+                                               np.concatenate([pos_r[mine_a], wpos]), lineup)
         todo = cfs.get(k)
         if not todo:
             continue
@@ -545,7 +595,7 @@ def _season(li: LeagueInputs, team: np.ndarray, T: int, lineup: dict[str, int], 
                     if dr in slot:
                         K[c, slot[dr]] = -np.inf
         out[k] = lineup_scores(K.transpose(0, 2, 1), Pt.transpose(0, 2, 1), np.concatenate([spos, extra_pos]), lineup)
-    return base, out
+    return base, out, alt_base
 
 
 def _champs(scores: np.ndarray, sched: np.ndarray, wins0: np.ndarray, pf0: np.ndarray, fmt: SeasonFormat,
@@ -562,44 +612,89 @@ def _champs(scores: np.ndarray, sched: np.ndarray, wins0: np.ndarray, pf0: np.nd
 
 
 def simulate_path(ctx: Context, lg: LeagueSetup, d: int, seasons: int, rng: np.random.Generator,
-                  known: np.ndarray, assets: list[Asset] | None = None, drop: dict[int, int] | None = None
+                  known: np.ndarray, assets: list[Asset] | None = None, drop: dict[int, int] | None = None,
+                  trade_worlds: bool = True, place_change: np.ndarray | None = None
                   ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """One league path from this season on: (seasons, teams) final places
     (0 = champion), (seasons, assets) title changes (-1, 0, 1) for each
     asset's team with versus without it, and (seasons, teams) playoff seeds
-    (0 = top seed)."""
+    (0 = top seed).
+
+    With `trade_worlds` (the default; ben, 2026-12-22) each trade is played
+    as its own league next to the real one, on the same player weeks and
+    schedules: the pieces change hands on both rosters, so both teams'
+    finishes move, and with them every later draft slot (a trade that makes
+    a team worse now moves its own future picks up). Without it a trade is
+    a one-season counterfactual for one team on the real league's finishes.
+    `place_change` (seasons, assets), if given, gets each trade team's final
+    place in its trade world minus the real one (negative = finished higher)."""
     assets, drop = assets or [], drop or {}
     T = lg.teams
     places = np.zeros((seasons, T), int)
     seeds = np.zeros((seasons, T), int)
     delta = np.zeros((seasons, len(assets)), np.int8)
     P = len(ctx.player_id)
-    pick_idx = np.full(len(lg.picks), -1)          # pool index of each pick's rookie, once drafted
-    added_pos, added_tal, added_sh, added_team = [], [], [], []
-    fin = None
+    # Trade worlds: one per distinct trade, both sides of a trade share it.
+    world_of: dict[int, int] = {}
+    keys: list[tuple] = []
+    if trade_worlds:
+        for a, x in enumerate(assets):
+            if x.mode == "trade":
+                mv = trade_moves(x, lg)
+                if mv not in keys:
+                    keys.append(mv)
+                world_of[a] = keys.index(mv)
+    W = 1 + len(keys)                                  # world 0 = the real league
+    rosters = [lg.roster.copy() for _ in range(W)]
+    owners = [np.array([p[3] for p in lg.picks], int) for _ in range(W)]
+    for w, mv in enumerate(keys, 1):
+        for kind, ref, _, to in mv:
+            if kind == "player":
+                rosters[w][ref] = to
+            else:
+                owners[w][ref] = to
+    pick_idx = np.full(len(lg.picks), -1)          # pool index of each pick's rookie (real league), once drafted
+    added_pos, added_tal, added_sh = [], [], []
+    added_team: list[list[int]] = [[] for _ in range(W)]
+    fins: list[np.ndarray] = []
     for j in range(seasons):
         year = ctx.season0 + j
         if j and year in ctx.rookies:
             rank, rpos, rtal, rsh = ctx.rookies[year]
-            slot_of = {t: int(np.flatnonzero(fin[::-1] == t)[0]) + 1 for t in range(T)}   # worst finish picks first
-            for q, (y, k, orig, owner) in enumerate(lg.picks):
-                if y != year:
-                    continue
-                cand = np.flatnonzero(rank == (k - 1) * T + slot_of[orig])
+            # Every slot of the draft yields the same rookie in every world; only who owns the slot differs.
+            year_picks = [q for q, p in enumerate(lg.picks) if p[0] == year]
+            n_slots = max((lg.picks[q][1] for q in year_picks), default=0) * T
+            at: dict[int, int] = {}
+            for s_ in range(1, n_slots + 1):
+                cand = np.flatnonzero(rank == s_)
                 if len(cand):
                     c = rng.choice(cand)
-                    pick_idx[q] = P + len(added_pos)
+                    at[s_] = P + len(added_pos)
                     added_pos.append(rpos[c])
                     added_tal.append(rtal[d % rtal.shape[0], c])
                     added_sh.append(rsh[d % rsh.shape[0], c])
-                    added_team.append(owner)
+                    for w in range(W):
+                        added_team[w].append(-1)
+            for w in range(W):
+                slot_of = {t: int(np.flatnonzero(fins[w][::-1] == t)[0]) + 1 for t in range(T)}   # worst finish picks first
+                for q in year_picks:
+                    _, k, orig, _ = lg.picks[q]
+                    i = at.get((k - 1) * T + slot_of[orig])
+                    if i is not None:
+                        added_team[w][i - P] = owners[w][q]
+                        if w == 0:
+                            pick_idx[q] = i
         extra = None
         if added_pos:
             extra = (np.array(added_pos, object), np.array([t[j] for t in added_tal]), np.array([x[j] for x in added_sh]))
         li = _inputs(ctx, d, j, extra, known)
-        team = np.concatenate([lg.roster, np.array(added_team, int)]) if added_pos else lg.roster.copy()
-        if lg.free is not None and len(lg.free):
-            team[lg.free] = T
+        teams = []
+        for w in range(W):
+            tw = np.concatenate([rosters[w], np.array(added_team[w], int)]) if added_pos else rosters[w].copy()
+            if lg.free is not None and len(lg.free):
+                tw[lg.free] = T
+            teams.append(tw)
+        team = teams[0]
         if j == 0:
             li = replace(li, share=np.where(lg.taxi, 0.0, li.share))
             reg_w, sched, w0, p0 = lg.schedule_left.shape[0], lg.schedule_left, lg.wins, lg.points
@@ -610,6 +705,8 @@ def simulate_path(ctx: Context, lg: LeagueSetup, d: int, seasons: int, rng: np.r
         cfs: dict[int, list[tuple]] = {}
         where: dict[int, list[int]] = {}
         for a, x in enumerate(assets):
+            if a in world_of:
+                continue
             if x.mode == "trade":
                 moves = tuple((m, r if kd == "player" else int(pick_idx[r])) for kd, r, m in x.parts)
                 moves = tuple(mv for mv in moves if mv[1] >= 0)
@@ -645,15 +742,29 @@ def simulate_path(ctx: Context, lg: LeagueSetup, d: int, seasons: int, rng: np.r
             else:
                 lo = LK.random_opponents(L_.n_teams, weeks, rng)
             link = (lt, lr, lo, L_.chol, L_.handoffs, L_.n_teams)
-        base, cf = _season(li, team, T, lg.lineup, weeks, rng, cfs, drop, mult, link, lg.waiver_slots)
-        reg = base[:, :reg_w]
-        opp = np.take_along_axis(reg, sched.T, 0)
-        wins = w0 + (reg > opp).sum(1) + 0.5 * (reg == opp).sum(1)
-        pf = p0 + reg.sum(1)
-        order = seed_order(wins, pf, lg.division)
-        seeds[j, order] = np.arange(T)
-        fin = playoffs(order, base[:, reg_w:], lg.fmt.playoff_teams, lg.fmt.byes)
-        places[j, fin] = np.arange(T)
+        base, cf, alt = _season(li, team, T, lg.lineup, weeks, rng, cfs, drop, mult, link, lg.waiver_slots, teams[1:])
+        fins = []
+        wplace = []
+        for w, sc in enumerate([base, *alt]):
+            reg = sc[:, :reg_w]
+            opp = np.take_along_axis(reg, sched.T, 0)
+            wins = w0 + (reg > opp).sum(1) + 0.5 * (reg == opp).sum(1)
+            pf = p0 + reg.sum(1)
+            order = seed_order(wins, pf, lg.division)
+            f = playoffs(order, sc[:, reg_w:], lg.fmt.playoff_teams, lg.fmt.byes)
+            pl_ = np.empty(T, int)
+            pl_[f] = np.arange(T)
+            fins.append(f)
+            wplace.append(pl_)
+            if w == 0:
+                seeds[j, order] = np.arange(T)
+        fin = fins[0]
+        places[j] = wplace[0]
+        for a, w in world_of.items():
+            k = assets[a].team
+            delta[j, a] = np.int8(fins[w + 1][0] == k) - np.int8(fin[0] == k)
+            if place_change is not None:
+                place_change[j, a] = wplace[w + 1][k] - wplace[0][k]
         for k, sc_k in cf.items():
             S_ = np.broadcast_to(base, (len(sc_k), T, weeks)).copy()
             S_[:, k] = sc_k
@@ -671,29 +782,40 @@ _LG: LeagueSetup | None = None
 _KNOWN: np.ndarray | None = None
 _ASSETS: list[Asset] = []
 _DROP: dict[int, int] = {}
+_WORLDS = True
 
 
-def _chunk(args: tuple[int, int, int, int]) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+def _chunk(args: tuple[int, int, int, int]) -> tuple[np.ndarray, ...]:
     start, n, seasons, seed = args
     rng = np.random.default_rng([seed, start])
     D = _CTX.talent.shape[0]
-    res = [simulate_path(_CTX, _LG, i % D, seasons, rng, _KNOWN, _ASSETS, _DROP) for i in range(start, start + n)]
+    res, moved = [], []
+    for i in range(start, start + n):
+        pc = np.zeros((seasons, len(_ASSETS)), np.int8)
+        res.append(simulate_path(_CTX, _LG, i % D, seasons, rng, _KNOWN, _ASSETS, _DROP, _WORLDS, pc))
+        moved.append(pc)
     return (np.stack([r[0] for r in res]).astype(np.int8), np.stack([r[1] for r in res]),
-            np.stack([r[2] for r in res]).astype(np.int8))
+            np.stack([r[2] for r in res]).astype(np.int8), np.stack(moved))
 
 
 def run(ctx: Context, lg: LeagueSetup, n: int, seasons: int, seed: int = 2026, workers: int = 4,
         chunk: int = 50, assets: list[Asset] | None = None, drop: dict[int, int] | None = None,
-        with_seeds: bool = False) -> tuple[np.ndarray, ...]:
+        with_seeds: bool = False, trade_worlds: bool = True, with_place_change: bool = False
+        ) -> tuple[np.ndarray, ...]:
     """(n, seasons, teams) final places and (n, seasons, assets) title changes,
-    plus (n, seasons, teams) playoff seeds when `with_seeds`."""
-    global _CTX, _LG, _KNOWN, _ASSETS, _DROP
+    plus (n, seasons, teams) playoff seeds when `with_seeds`, and then
+    (n, seasons, assets) each trade team's place change when
+    `with_place_change`. Trades replay the league on both rosters unless
+    `trade_worlds` is False (see simulate_path)."""
+    global _CTX, _LG, _KNOWN, _ASSETS, _DROP, _WORLDS
     _CTX, _LG, _KNOWN, _ASSETS, _DROP = ctx, lg, ctx.talent.mean(0), assets or [], drop or {}
+    _WORLDS = trade_worlds
     jobs = [(s, min(chunk, n - s), seasons, seed) for s in range(0, n, chunk)]
     with mp.get_context("fork").Pool(workers) as p:
         parts = p.map(_chunk, jobs)
-    out = tuple(np.concatenate([q[i] for q in parts]) for i in range(3))
-    return out if with_seeds else out[:2]
+    out = tuple(np.concatenate([q[i] for q in parts]) for i in range(4))
+    keep = out[:3] if with_seeds else out[:2]
+    return keep + (out[3],) if with_place_change else keep
 
 
 def summarize(places: np.ndarray, lg: LeagueSetup, season0: int, seeds: np.ndarray | None = None) -> pl.DataFrame:
