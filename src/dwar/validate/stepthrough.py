@@ -105,6 +105,7 @@ class Settings:
     age_shift: np.ndarray | None = None     # talent curve: years of peak shift per SD of level
     age_ref: np.ndarray | None = None       # talent curve: mean and SD of fit players' levels
     age_ref_sd: np.ndarray | None = None
+    mover: np.ndarray | None = None         # (S, 2) lasting team-change step and its age slope (mover_step); None = off
 
     def step_sd(self, draw: np.ndarray, career_games: float, career_year: int = 0, round1: float = 0.0) -> np.ndarray:
         """Offseason step SD into a season starting after `career_games` games
@@ -213,6 +214,7 @@ class Settings:
             rho_bump=take("rho_bump") if "rho_bump" in post else None,
             sigma_bump=take("sigma_bump") if "rho_bump" in post else None,
             sigma_fluke=take("sigma_fluke") if "sigma_fluke" in post else None,
+            mover=np.column_stack([take("mover"), take("mover_age")]) if "mover" in post else None,
             gamma_usage=take("gamma_usage") if "gamma_usage" in post else None,
             bump_first=bump_first,
         )
@@ -282,6 +284,7 @@ class Player:
     qb: list[np.ndarray]             # each week's QB rating (0 when unknown)
     exits: list[np.ndarray] | None = None  # each week: an injury exit (scored, but not used to update)
     usage: list[np.ndarray] | None = None  # each week's (n, 2) usage from the season's earlier games (data.usage_design)
+    moves: list[np.ndarray] | None = None  # each season's (2,) lasting team-change terms (data.ps_moves)
 
     def qb_before(self, j: int, k: int) -> float:
         """The QB rating in the last game before game k of season j (0 before any)."""
@@ -308,6 +311,7 @@ def players(d: ModelData) -> list[Player]:
             qb=[(d.obs_qb[order] if d.obs_qb is not None else np.zeros(d.n_obs))[obs_ps == i] for i in ps],
             exits=None if d.obs_exit is None else [d.obs_exit[order][obs_ps == i] for i in ps],
             usage=None if d.obs_usage is None else [d.obs_usage[order][obs_ps == i] for i in ps],
+            moves=None if d.ps_moves is None else [d.ps_moves[i] for i in ps],
         ))
     return out
 
@@ -355,7 +359,8 @@ class Filter:
 
     def season_shift(self, j: int) -> np.ndarray:
         p = self.p
-        return _age_effect(self.s, p.age_c[j], self.draw, self.shift) + _growth(self.s, p.career_year[j], p.pick_z)[self.draw]
+        return (_age_effect(self.s, p.age_c[j], self.draw, self.shift) + _growth(self.s, p.career_year[j], p.pick_z)[self.draw]
+                + _mover(self.s, p, j, self.draw))
 
     def usage_shift(self, j: int, k: int) -> np.ndarray | float:
         """Game k of season j's usage effect per particle (0 without usage)."""
@@ -397,6 +402,13 @@ class Filter:
         # The rookie fluke rides on the bump slot: both are this season's
         # non-lasting part (only one is on in any fit).
         return self.x[idx].copy(), self.dev[idx].copy(), self.draw[idx], shift, self.bump[idx] + self.fluke[idx]
+
+
+def _mover(s: Settings, p: Player, j: int, draw: np.ndarray) -> np.ndarray | float:
+    """Lasting team-change steps through season j (0 without mover_step)."""
+    if s.mover is None or p.moves is None:
+        return 0.0
+    return s.mover[draw] @ p.moves[j]
 
 
 def _usage_shift(s: Settings, p: Player, j: int, k: int, draw: np.ndarray) -> np.ndarray | float:
@@ -455,7 +467,8 @@ def _simulate_ahead(f: Filter, j: int, done: int, horizon_games: list[int], rng:
         prev_season = season
         age_c = p.age_c[j] + h
         cy = p.career_year[j] + h if p.career_year[j] > 0 else 0
-        shift = _age_effect(s, age_c, draw, ashift) + _growth(s, cy, p.pick_z)[draw]
+        # Team changes so far carry forward; later moves are unknown.
+        shift = _age_effect(s, age_c, draw, ashift) + _growth(s, cy, p.pick_z)[draw] + _mover(s, p, j, draw)
         if h == 0:
             # This season: usage as of the next game, held for the rest of
             # it (later games' usage is unknown). Later seasons: none.

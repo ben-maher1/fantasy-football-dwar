@@ -1,0 +1,396 @@
+{
+ "dev_mover_ALL": {
+  "n": 5915,
+  "n_flag": 978,
+  "surv_dll": -0.01613,
+  "surv_se": 0.00831,
+  "games_dll": 0.00047,
+  "games_se": 0.00061,
+  "flag_surv_actual": 0.906,
+  "flag_surv_base": 0.762,
+  "flag_surv_new": 0.923,
+  "flag_games_actual": 10.98,
+  "flag_games_base": 10.93,
+  "flag_games_new": 11.0
+ },
+ "dev_mover_QB": {
+  "n": 750,
+  "n_flag": 169,
+  "surv_dll": -0.01817,
+  "surv_se": 0.00434,
+  "games_dll": 0.00074,
+  "games_se": 0.00139,
+  "flag_surv_actual": 0.834,
+  "flag_surv_base": 0.73,
+  "flag_surv_new": 0.802,
+  "flag_games_actual": 6.93,
+  "flag_games_base": 7.3,
+  "flag_games_new": 7.35
+ },
+ "dev_mover_RB": {
+  "n": 1587,
+  "n_flag": 243,
+  "surv_dll": -0.0227,
+  "surv_se": 0.00486,
+  "games_dll": -0.00097,
+  "games_se": 0.00129,
+  "flag_surv_actual": 0.926,
+  "flag_surv_base": 0.751,
+  "flag_surv_new": 0.931,
+  "flag_games_actual": 10.93,
+  "flag_games_base": 11.21,
+  "flag_games_new": 11.08
+ },
+ "dev_mover_WR": {
+  "n": 2281,
+  "n_flag": 363,
+  "surv_dll": -0.01223,
+  "surv_se": 0.01375,
+  "games_dll": 0.00092,
+  "games_se": 0.00097,
+  "flag_surv_actual": 0.928,
+  "flag_surv_base": 0.78,
+  "flag_surv_new": 0.969,
+  "flag_games_actual": 11.66,
+  "flag_games_base": 11.77,
+  "flag_games_new": 12.06
+ },
+ "dev_mover_TE": {
+  "n": 1297,
+  "n_flag": 203,
+  "surv_dll": -0.01378,
+  "surv_se": 0.01261,
+  "games_dll": 0.00129,
+  "games_se": 0.00127,
+  "flag_surv_actual": 0.901,
+  "flag_surv_base": 0.767,
+  "flag_surv_new": 0.934,
+  "flag_games_actual": 12.9,
+  "flag_games_base": 11.85,
+  "flag_games_new": 11.78
+ },
+ "dev_lag_ALL": {
+  "n": 5915,
+  "n_flag": 833,
+  "surv_dll": 0.00079,
+  "surv_se": 0.00071,
+  "games_dll": 6e-05,
+  "games_se": 0.00053,
+  "flag_surv_actual": 0.705,
+  "flag_surv_base": 0.716,
+  "flag_surv_new": 0.689,
+  "flag_games_actual": 10.43,
+  "flag_games_base": 10.85,
+  "flag_games_new": 10.27
+ },
+ "dev_lag_QB": {
+  "n": 750,
+  "n_flag": 135,
+  "surv_dll": 0.0003,
+  "surv_se": 0.00168,
+  "games_dll": -0.00086,
+  "games_se": 0.00193,
+  "flag_surv_actual": 0.763,
+  "flag_surv_base": 0.701,
+  "flag_surv_new": 0.719,
+  "flag_games_actual": 6.38,
+  "flag_games_base": 6.98,
+  "flag_games_new": 6.05
+ },
+ "dev_lag_RB": {
+  "n": 1587,
+  "n_flag": 217,
+  "surv_dll": 0.00122,
+  "surv_se": 0.00176,
+  "games_dll": 0.00069,
+  "games_se": 0.00127,
+  "flag_surv_actual": 0.682,
+  "flag_surv_base": 0.68,
+  "flag_surv_new": 0.611,
+  "flag_games_actual": 10.89,
+  "flag_games_base": 11.18,
+  "flag_games_new": 11.12
+ },
+ "dev_lag_WR": {
+  "n": 2281,
+  "n_flag": 310,
+  "surv_dll": 0.00056,
+  "surv_se": 0.00095,
+  "games_dll": -0.0001,
+  "games_se": 0.00076,
+  "flag_surv_actual": 0.697,
+  "flag_surv_base": 0.727,
+  "flag_surv_new": 0.707,
+  "flag_games_actual": 11.29,
+  "flag_games_base": 11.76,
+  "flag_games_new": 11.0
+ },
+ "dev_lag_TE": {
+  "n": 1297,
+  "n_flag": 171,
+  "surv_dll": 0.00097,
+  "surv_se": 0.00168,
+  "games_dll": 0.00014,
+  "games_se": 0.00097,
+  "flag_surv_actual": 0.702,
+  "flag_surv_base": 0.754,
+  "flag_surv_new": 0.733,
+  "flag_games_actual": 11.82,
+  "flag_games_base": 12.11,
+  "flag_games_new": 11.52
+ },
+ "holdout_mover_ALL": {
+  "n": 1895,
+  "n_flag": 356,
+  "surv_dll": -0.02819,
+  "surv_se": 0.00473,
+  "games_dll": -0.00062,
+  "games_se": 0.00061,
+  "flag_surv_actual": 0.93,
+  "flag_surv_base": 0.749,
+  "flag_surv_new": 0.91,
+  "flag_games_actual": 11.4,
+  "flag_games_base": 10.94,
+  "flag_games_new": 11.0
+ },
+ "holdout_mover_QB": {
+  "n": 247,
+  "n_flag": 77,
+  "surv_dll": -0.03568,
+  "surv_se": 0.0098,
+  "games_dll": 0.00047,
+  "games_se": 0.00264,
+  "flag_surv_actual": 0.883,
+  "flag_surv_base": 0.753,
+  "flag_surv_new": 0.831,
+  "flag_games_actual": 6.75,
+  "flag_games_base": 7.3,
+  "flag_games_new": 6.87
+ },
+ "holdout_mover_RB": {
+  "n": 487,
+  "n_flag": 78,
+  "surv_dll": -0.02722,
+  "surv_se": 0.01034,
+  "games_dll": 0.00015,
+  "games_se": 0.00161,
+  "flag_surv_actual": 0.936,
+  "flag_surv_base": 0.734,
+  "flag_surv_new": 0.911,
+  "flag_games_actual": 11.56,
+  "flag_games_base": 11.24,
+  "flag_games_new": 11.21
+ },
+ "holdout_mover_WR": {
+  "n": 746,
+  "n_flag": 130,
+  "surv_dll": -0.01958,
+  "surv_se": 0.00866,
+  "games_dll": -0.0009,
+  "games_se": 0.00068,
+  "flag_surv_actual": 0.931,
+  "flag_surv_base": 0.767,
+  "flag_surv_new": 0.952,
+  "flag_games_actual": 12.96,
+  "flag_games_base": 12.03,
+  "flag_games_new": 12.21
+ },
+ "holdout_mover_TE": {
+  "n": 415,
+  "n_flag": 71,
+  "surv_dll": -0.04032,
+  "surv_se": 0.00847,
+  "games_dll": -0.00165,
+  "games_se": 0.00126,
+  "flag_surv_actual": 0.972,
+  "flag_surv_base": 0.727,
+  "flag_surv_new": 0.919,
+  "flag_games_actual": 13.1,
+  "flag_games_base": 12.3,
+  "flag_games_new": 12.72
+ },
+ "holdout_lag_ALL": {
+  "n": 1895,
+  "n_flag": 339,
+  "surv_dll": -0.00074,
+  "surv_se": 0.00137,
+  "games_dll": 0.0009,
+  "games_se": 0.00068,
+  "flag_surv_actual": 0.729,
+  "flag_surv_base": 0.7,
+  "flag_surv_new": 0.685,
+  "flag_games_actual": 10.99,
+  "flag_games_base": 11.13,
+  "flag_games_new": 10.64
+ },
+ "holdout_lag_QB": {
+  "n": 247,
+  "n_flag": 60,
+  "surv_dll": -0.00259,
+  "surv_se": 0.00274,
+  "games_dll": 0.00143,
+  "games_se": 0.00353,
+  "flag_surv_actual": 0.817,
+  "flag_surv_base": 0.719,
+  "flag_surv_new": 0.746,
+  "flag_games_actual": 6.73,
+  "flag_games_base": 7.15,
+  "flag_games_new": 6.29
+ },
+ "holdout_lag_RB": {
+  "n": 487,
+  "n_flag": 77,
+  "surv_dll": -0.00375,
+  "surv_se": 0.00205,
+  "games_dll": 0.00077,
+  "games_se": 0.0008,
+  "flag_surv_actual": 0.61,
+  "flag_surv_base": 0.693,
+  "flag_surv_new": 0.658,
+  "flag_games_actual": 11.15,
+  "flag_games_base": 11.78,
+  "flag_games_new": 11.62
+ },
+ "holdout_lag_WR": {
+  "n": 746,
+  "n_flag": 133,
+  "surv_dll": 0.00092,
+  "surv_se": 0.00114,
+  "games_dll": 0.00091,
+  "games_se": 0.00085,
+  "flag_surv_actual": 0.752,
+  "flag_surv_base": 0.694,
+  "flag_surv_new": 0.677,
+  "flag_games_actual": 12.07,
+  "flag_games_base": 11.92,
+  "flag_games_new": 11.57
+ },
+ "holdout_lag_TE": {
+  "n": 415,
+  "n_flag": 69,
+  "surv_dll": 0.00092,
+  "surv_se": 0.00475,
+  "games_dll": 0.00071,
+  "games_se": 0.00149,
+  "flag_surv_actual": 0.739,
+  "flag_surv_base": 0.704,
+  "flag_surv_new": 0.677,
+  "flag_games_actual": 12.82,
+  "flag_games_base": 12.8,
+  "flag_games_new": 12.11
+ },
+ "coefs_2025_fit (known, flag, flag x age)": {
+  "QB_mover": {
+   "surv": [
+    -0.129,
+    0.224,
+    0.699,
+    0.144
+   ],
+   "games": [
+    -0.285,
+    0.164,
+    0.029,
+    0.083
+   ]
+  },
+  "QB_lag": {
+   "surv": [
+    0.044,
+    0.29,
+    0.105,
+    0.123
+   ],
+   "games": [
+    -0.203,
+    0.225,
+    -0.086,
+    0.106
+   ]
+  },
+  "RB_mover": {
+   "surv": [
+    1.469,
+    0.224,
+    0.829,
+    0.256
+   ],
+   "games": [
+    -0.163,
+    0.108,
+    0.358,
+    0.113
+   ]
+  },
+  "RB_lag": {
+   "surv": [
+    -0.426,
+    0.197,
+    0.172,
+    0.149
+   ],
+   "games": [
+    -0.171,
+    0.168,
+    0.113,
+    0.146
+   ]
+  },
+  "WR_mover": {
+   "surv": [
+    1.841,
+    0.222,
+    0.719,
+    0.236
+   ],
+   "games": [
+    0.013,
+    0.093,
+    0.116,
+    0.084
+   ]
+  },
+  "WR_lag": {
+   "surv": [
+    0.139,
+    0.166,
+    -0.237,
+    0.111
+   ],
+   "games": [
+    0.06,
+    0.129,
+    -0.18,
+    0.103
+   ]
+  },
+  "TE_mover": {
+   "surv": [
+    1.446,
+    0.294,
+    0.555,
+    0.259
+   ],
+   "games": [
+    0.075,
+    0.146,
+    0.151,
+    0.13
+   ]
+  },
+  "TE_lag": {
+   "surv": [
+    0.231,
+    0.251,
+    -0.317,
+    0.159
+   ],
+   "games": [
+    -0.293,
+    0.202,
+    0.048,
+    0.163
+   ]
+  }
+ }
+}

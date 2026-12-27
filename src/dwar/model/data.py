@@ -61,6 +61,7 @@ class ModelData:
     ps_career_games: np.ndarray | None = None  # (n_ps,) career games before that season's first game
     ps_career_games_end: np.ndarray | None = None  # (n_ps,) career games after that season's last game
     obs_exit: np.ndarray | None = None      # (n_obs,) injury-exit game (features/exits.py), kept only with injury_exits="flag"
+    ps_moves: np.ndarray | None = None      # (n_ps, 2) lasting team-change terms (features/team_change.move_design)
     obs_usage: np.ndarray | None = None     # (n_obs, 2) usage from the season's earlier games (usage_design); None without usage columns
     ps_usage_next: np.ndarray | None = None  # (n_ps, 2) usage as of a next game after each player-season's last (value layer)
 

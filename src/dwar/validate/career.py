@@ -32,6 +32,8 @@ from dwar.features.asof import RawTables, asof_snapshot
 from dwar.features.player_tables import build_player_tables
 from dwar.features.prospect import METRICS as PROSPECT_METRICS
 from dwar.features.prospect import prospect_table
+from dwar.features.team_change import move_design, moved_flags, preseason_teams
+from dwar.ingest.nflverse import load_raw
 from dwar.model.data import build_model_data
 from dwar.model.diagnostics import check_fit
 from dwar.model.fit import position_data, sample
@@ -263,6 +265,12 @@ VARIANTS: dict[str, dict] = {
                   "fade_qb": True, "young_steps": (POSITION,), "age_curve": {POSITION: "talent"}},
     "cubic": {"game_steps": (POSITION,), "game_mode": "form", "qb_drift": (POSITION,), "sampler": {"draws": 3500},
               "fade_qb": True, "age_curve": {POSITION: "cubic"}},
+    # Team-change test (plan "test a changed-teams term in DWAR", ben
+    # 2026-12-27): the current WR model as config/model.yaml has it (QB fade
+    # on, as value.yaml has for WR), and the same plus a lasting talent step
+    # at each offseason team change, linear in age at the move.
+    "cur": {"fade_qb": True},
+    "mover": {"fade_qb": True, "mover_step": (POSITION,)},
 }
 
 
@@ -285,6 +293,14 @@ def _tables(as_of: date):
     return build_player_tables(asof_snapshot(RawTables.from_cache(), as_of), load_scoring("half_ppr"))
 
 
+def _with_moves(d, tables):
+    """`d` with its lasting team-change terms (features/team_change.py)."""
+    teams = preseason_teams(load_raw("rosters_weekly"))
+    moved = moved_flags(d.ps_keys, tables.player_seasons, teams)
+    log.info("team changes: %d of %d player-seasons", int(moved.sum()), len(moved))
+    return replace(d, ps_moves=move_design(d.ps_player, d.ps_age_c, moved))
+
+
 def run(name: str, period: str = "dev", seed: int = 0) -> Path:
     fit_as_of, test_seasons = PERIODS[period]
     first_season = PERIOD_FIRST.get(period, FIRST_SEASON)
@@ -305,6 +321,8 @@ def run(name: str, period: str = "dev", seed: int = 0) -> Path:
     # their age reference is built from players drafted by the fit date.
     prospect = prospect_table(fit_as_of, (POSITION,)) if cfg.prospect.get(POSITION) else None
     d = position_data(fit_tables, POSITION, cfg, prospect=prospect)
+    if POSITION in cfg.mover_step:
+        d = _with_moves(d, fit_tables)
     nc = out / "fit.nc"
     if reuse and not nc.exists():
         # Same model as `reuse`: only the step-through differs.
@@ -338,6 +356,8 @@ def run(name: str, period: str = "dev", seed: int = 0) -> Path:
         eff_rating=POSITION in cfg.eff_drift,
         prospect_covariates=None if prospect is None else prospect.select("player_id", *cfg.prospect[POSITION]),
     )
+    if POSITION in cfg.mover_step:
+        full = _with_moves(full, _tables(OUTCOMES_AS_OF))
     if full.prospect_x_names != settings.prospect_names:
         raise ValueError(f"prospect columns differ: {full.prospect_x_names} vs {settings.prospect_names}")
     start = time.perf_counter()

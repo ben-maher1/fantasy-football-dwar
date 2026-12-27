@@ -180,6 +180,7 @@ class ModelConfig(_Frozen):
     tau_early: tuple[str, ...] = ()   # offseason talent step larger early in a career (model/talent.py lam_tau)
     injury_exits: tuple[str, ...] = ()  # leave injury-exit games out of the fit (features/exits.py)
     young_steps: tuple[str, ...] = ()  # lasting per-game talent steps for young players ("form" mode)
+    mover_step: tuple[str, ...] = ()   # lasting talent step at each offseason team change (features/team_change.py; tested 2026-12)
     early_noise: tuple[str, ...] = ()  # a player's first games get extra weekly noise (model/talent.py lam_noise)
     pick_sd: tuple[str, ...] = ()      # rookie prior spread depends on draft capital (sd_pick, sd_undrafted)
     # Rookie prior on a curve in raw pick, floor + bump * exp(-(pick - 1) / k),
