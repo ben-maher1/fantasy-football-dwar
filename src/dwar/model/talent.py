@@ -308,7 +308,7 @@ def build_talent_model(
     opportunity_years: int = 0, game_steps: bool = False, game_mode: str = "walk",
     qb_drift: bool = False, form_rho: float | None = None, tau_early: bool = False, tau_y3: bool = False,
     young_steps: bool = False, season_rho: bool = False, season_rho_mean: str = "free",
-    season_bump: bool = False, season_bump_first: bool = True, rookie_fluke: bool = False,
+    season_bump: bool = False, season_bump_first: bool = True, rookie_fluke: bool = False, mover_step: bool = False,
     usage: bool = False, early_noise: bool = False, pick_sd: bool = False,
     curve_k: float | None = None, curve_sd: bool = False, pick_quad: bool = False,
     informed: Mapping[str, tuple[float, float]] | None = None,
@@ -589,6 +589,13 @@ def build_talent_model(
             xi = pm.Normal("growth", 0.0, sd_shift, dims="growth_year")
             zeta = pm.Normal("growth_pick", 0.0, sd_slope, dims="growth_year")
             latent = latent + pt.dot(ind, xi) + pt.dot(ind_pick, zeta)
+        if mover_step and d.ps_moves is not None:
+            # A lasting step at each offseason team change, its size linear
+            # in age at the move (features/team_change.py; ben, 2026-12-27).
+            sd_shift, sd_slope = GROWTH_PRIOR[latent_scale]
+            mu_move = pm.Normal("mover", 0.0, sd_shift)
+            b_move = pm.Normal("mover_age", 0.0, sd_slope)
+            latent = latent + mu_move * d.ps_moves[:, 0] + b_move * d.ps_moves[:, 1]
         latent_opp = latent
         if use_opp:
             # Efficiency: how far a player's scoring runs above his
