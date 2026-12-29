@@ -262,6 +262,10 @@ class LeagueSetup:
     free: np.ndarray | None = None
     waiver_slots: dict[str, int] | None = None   # waiver refills per position; None = NO_QB_WAIVER
     reserve: np.ndarray | None = None  # (P,) bool: in an IR slot (holds no active roster spot)
+    # Playoffs under way (ben, 2026-12-29): this season's playoff places as groups of team indices,
+    # best first (a group of two = a placement game not yet played). This season is then not simulated:
+    # its finish is drawn from these groups, then the other teams in seed order. None = simulate it.
+    final_groups: list[list[int]] | None = None
 
 
 def seed_order(wins: np.ndarray, pf: np.ndarray, division: np.ndarray | None) -> np.ndarray:
@@ -297,7 +301,7 @@ def league_setup(lg: S.League, ctx: Context, xwalk: pl.DataFrame, lineup: dict[s
     s = lg.league["settings"]
     reg = int(s.get("playoff_week_start") or 15) - 1
     last = int(s.get("last_scored_leg") or 0)
-    sched = np.zeros((reg - last, teams), int)
+    sched = np.zeros((max(reg - last, 0), teams), int)
     for w in range(last + 1, reg + 1):
         games: dict[int, list[int]] = {}
         for g in lg.matchups.get(w, []):
@@ -308,6 +312,8 @@ def league_setup(lg: S.League, ctx: Context, xwalk: pl.DataFrame, lineup: dict[s
             sched[w - last - 1, a], sched[w - last - 1, b] = b, a
     n_playoff = int(s.get("playoff_teams") or 6)
     fmt = SeasonFormat(regular_weeks=reg, playoff_teams=n_playoff, byes=2 if n_playoff == 6 else 0)
+    known = S.known_finish(lg)
+    final_groups = [[tid[r] for r in g] for g in known] if known else None
     po = S.pick_owners(lg, seasons=[y for y in ctx.rookies if y > lg.season][:3])
     picks = [(y, k, tid[o], tid[n]) for y, k, o, n in po.iter_rows()]
     # Picks past Sleeper's three tradable years: every team keeps its own.
@@ -317,7 +323,7 @@ def league_setup(lg: S.League, ctx: Context, xwalk: pl.DataFrame, lineup: dict[s
     return LeagueSetup(teams, st["owner"].to_list(), roster, taxi,
                        (st["wins"] + 0.5 * st["ties"]).to_numpy().astype(float), st["points_for"].to_numpy(),
                        sched, fmt, picks, int(s.get("draft_rounds") or 5), lineup, last + 1,
-                       st["division"].to_numpy(), reserve=reserve)
+                       st["division"].to_numpy(), reserve=reserve, final_groups=final_groups)
 
 
 def _inputs(ctx: Context, d: int, j: int, extra: tuple[np.ndarray, np.ndarray, np.ndarray] | None,
@@ -687,6 +693,15 @@ def simulate_path(ctx: Context, lg: LeagueSetup, d: int, seasons: int, rng: np.r
         extra = None
         if added_pos:
             extra = (np.array(added_pos, object), np.array([t[j] for t in added_tal]), np.array([x[j] for x in added_sh]))
+        if j == 0 and lg.final_groups is not None:
+            # Playoffs under way: this season's finish is known up to unplayed placement games.
+            top = [t for g in lg.final_groups for t in rng.permutation(g)]
+            order = seed_order(lg.wins, lg.points, lg.division)
+            fin = np.array(top + [t for t in order if t not in top])
+            fins = [fin] * W
+            places[j, fin] = np.arange(T)
+            seeds[j, order] = np.arange(T)
+            continue
         li = _inputs(ctx, d, j, extra, known)
         teams = []
         for w in range(W):
@@ -836,11 +851,14 @@ def summarize(places: np.ndarray, lg: LeagueSetup, season0: int, seeds: np.ndarr
 
 
 def asset_values(delta: np.ndarray, assets: list[Asset], ctx: Context, lg: LeagueSetup,
-                 discount: float = DISCOUNT) -> pl.DataFrame:
+                 discount: float = DISCOUNT, skip: int = 0) -> pl.DataFrame:
     """Per asset: title-odds points by season and the discounted total
-    (this season weight 1), with its standard error over league paths."""
+    (this season weight 1), with its standard error over league paths.
+    `skip` leaves the first seasons out of the total, and the first season
+    counted gets weight 1 (ben, 2026-12-29: out of the 2026 playoffs, so value
+    from 2027 on; 2026 is still simulated because it sets 2027 draft order)."""
     n, J, _ = delta.shape
-    w = discount ** np.arange(J)
+    w = np.where(np.arange(J) < skip, 0.0, discount ** np.clip(np.arange(J) - skip, 0, None))
     tot = np.tensordot(delta.astype(np.float32), w.astype(np.float32), axes=([1], [0]))   # (n, A)
     mean_j = delta.mean(0) * 100
     rows = []
@@ -932,6 +950,9 @@ def main() -> None:
     ap.add_argument("--pull", action="store_true", help="fetch a fresh Sleeper snapshot first")
     ap.add_argument("--me", default=None, help="Sleeper display name: also value other teams' assets to this team")
     ap.add_argument("--no-values", action="store_true", help="title odds only")
+    ap.add_argument("--skip-seasons", type=int, default=0,
+                    help="leave the first N seasons out of asset value totals (still simulated); "
+                         "the first counted season gets weight 1 (ben, 2026-12-29)")
     ap.add_argument("--redraft", action="store_true",
                     help="only this season counts: no picks, free-agent waiver level and pickups (ben, 2026-11-26)")
     ap.add_argument("--free-agents", type=int, default=60,
@@ -986,11 +1007,11 @@ def main() -> None:
     summarize(places, lg, ctx.season0, seeds).write_parquet(out / "odds.parquet")
     np.save(out / "places.npy", places.astype(np.int8))
     if assets:
-        asset_values(delta, assets, ctx, lg, load_format(a.format).discount).write_parquet(out / "values.parquet")
+        asset_values(delta, assets, ctx, lg, load_format(a.format).discount, a.skip_seasons).write_parquet(out / "values.parquet")
     (out / "run.json").write_text(json.dumps({
         "as_of": a.as_of.isoformat(), "format": a.format, "league": a.league,
         "sleeper_pull": sl.pull_date.isoformat() if sl.pull_date else None, "leagues": a.leagues, "seed": a.seed,
-        "me": a.me, "assets": len(assets), "redraft": a.redraft, "fits_format": fits_format,
+        "me": a.me, "assets": len(assets), "redraft": a.redraft, "skip_seasons": a.skip_seasons, "fits_format": fits_format,
         "scale_scoring": a.scale_scoring, "waiver": ctx.waiver, "drop": ctx.player_id[drop[me]] if drop else None,
         "rostered_matched": int((lg.roster >= 0).sum()), "rostered_total": S.rostered(sl).height,
         "weeks_left": int(lg.schedule_left.shape[0]), "runtime_s": {"context": round(t1 - t0), "sim": round(t2 - t1)},

@@ -69,6 +69,7 @@ def pull(league_id: str, *, today: date | None = None, root: Path | None = None)
     reg = max(int(settings.get("playoff_week_start") or 15) - 1, last)
     for w in range(1, reg + 1):
         (out / f"matchups_{w}.json").write_text(json.dumps(_get(f"/league/{league_id}/matchups/{w}")))
+    (out / "winners_bracket.json").write_text(json.dumps(_get(f"/league/{league_id}/winners_bracket")))
     players = day / "players.json"
     if not players.exists():
         players.write_text(json.dumps(_get("/players/nfl")))
@@ -85,6 +86,7 @@ class League:
     matchups: dict[int, list[dict]] = field(default_factory=dict)
     players: dict[str, dict] = field(default_factory=dict)
     pull_date: date | None = None
+    winners_bracket: list[dict] = field(default_factory=list)
 
     @property
     def season(self) -> int:
@@ -103,8 +105,54 @@ def load(league_id: str, pull_date: date | None = None, root: Path | None = None
     matchups = {int(p.stem.split("_")[1]): json.loads(p.read_text()) for p in d.glob("matchups_*.json")}
     players_file = base / day / "players.json"
     players = json.loads(players_file.read_text()) if players_file.exists() else {}
+    bracket = read("winners_bracket") if (d / "winners_bracket.json").exists() else []
     return League(read("league"), read("rosters"), read("users"), read("traded_picks"), matchups, players,
-                  date.fromisoformat(day))
+                  date.fromisoformat(day), bracket)
+
+
+def known_finish(lg: League) -> list[list[int]] | None:
+    """Once the playoffs have begun (ben, 2026-12-29): the playoff teams' final
+    places as groups of roster ids, best first. A placement game already played
+    (Sleeper's bracket, or else that week's scored matchup) gives two groups of
+    one; one still to play gives one group of two, order unknown. Playoff teams
+    with no placement game come last in a group of their own. None before the
+    playoffs start."""
+    s = lg.league.get("settings", {})
+    start = int(s.get("playoff_week_start") or 15)
+    last = int(s.get("last_scored_leg") or 0)
+    if last < start or not lg.winners_bracket:
+        return None
+    pts = {(w, int(g["roster_id"])): float(g.get("points") or 0) for w, gs in lg.matchups.items() for g in gs}
+    games = {int(m["m"]): dict(m) for m in lg.winners_bracket}
+
+    def side(m: dict, key: str) -> int | None:
+        if m.get(key) is not None:
+            return int(m[key])
+        src = m.get(f"{key}_from")
+        if not src:
+            return None
+        (res, ref), = src.items()
+        return games[int(ref)].get(res)
+
+    for k in sorted(games, key=lambda k: (games[k]["r"], k)):
+        m = games[k]
+        m["t1"], m["t2"] = side(m, "t1"), side(m, "t2")
+        week = start + int(m["r"]) - 1
+        if m.get("w") is None and m["t1"] is not None and m["t2"] is not None and week <= last:
+            a, b = pts.get((week, m["t1"])), pts.get((week, m["t2"]))
+            if a is not None and b is not None and a != b:
+                m["w"], m["l"] = (m["t1"], m["t2"]) if a > b else (m["t2"], m["t1"])
+    groups, placed = [], set()
+    for m in sorted((m for m in games.values() if m.get("p") is not None), key=lambda m: m["p"]):
+        if m.get("w") is not None:
+            groups += [[int(m["w"])], [int(m["l"])]]
+        else:
+            groups.append([t for t in (m["t1"], m["t2"]) if t is not None])
+        placed |= {t for g in groups for t in g}
+    rest = sorted({int(m[t]) for m in games.values() for t in ("t1", "t2") if m.get(t) is not None} - placed)
+    if rest:
+        groups.append(rest)
+    return groups
 
 
 # --- tables -----------------------------------------------------------------
