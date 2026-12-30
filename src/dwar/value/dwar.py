@@ -173,6 +173,9 @@ class ValueInputs:
     # Known to miss some of this season's remaining games (entries with `weeks`):
     # player id -> number of his team's remaining games in those weeks.
     out_games: dict[str, int] = field(default_factory=dict)
+    # Known to miss all of a later season (out list entries for a future season; ben, 2026-12-30):
+    # season -> player ids. Those seasons count no games; the career goes on after.
+    out_future: dict[int, frozenset[str]] = field(default_factory=dict)
     # With `cfg.with_without`: per position, loss per game played by talent
     # (replacement.marginal_points), used instead of (talent - waiver) x lineup share.
     marginal: dict[str, tuple[np.ndarray, np.ndarray]] | None = None
@@ -424,8 +427,11 @@ def value_inputs(
         load_out_weeks(clock.current, news_as_of or tables.as_of), schedules, clock.current, tables.as_of,
         dict(tables.player_static.select("player_id", "team").iter_rows()),
     )
+    news = news_as_of or tables.as_of
+    out_future = {s: f for s in range(clock.current + 1, clock.current + cfg.horizon_seasons + 1)
+                  if (f := load_out_for_season(s, news))}
     return ValueInputs(clock, draws, replacement, sigma, availability, short, situation, injury, start, p_play, out,
-                       marginal=marginal, out_games=out_games)
+                       marginal=marginal, out_games=out_games, out_future=out_future)
 
 
 def out_games_left(
@@ -723,6 +729,8 @@ def season_values(
             games = share * inj.multiplier * remaining
         else:
             games = share * av.season_games
+            if season in inputs.out_future:
+                games = np.where(np.isin(player_ids, list(inputs.out_future[season]))[None, :], 0.0, games)
         if mgrid is not None:
             full_wins = wins_per_game(marginal_at(mgrid, talent[:, :, j]), inputs.sigma)
         else:

@@ -62,3 +62,8 @@ players:
     season: 2026
     weeks: []
     known_on: 2026-12-01   # ben reported 2026-12-02 (out week 12, ankle; back week 13 for the rest of the season); dated to the Dec 1 run it updates
+  # A later season: misses all of it, then his career goes on (ben, 2026-12-30).
+  - player_id: "00-0033537"
+    name: Deshaun Watson
+    season: 2027
+    known_on: 2026-12-29   # ben reported 2026-12-30 (misses all of 2027, may never play again); dated to the Dec 29 run it updates
